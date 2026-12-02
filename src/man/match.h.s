@@ -40,10 +40,10 @@ HUD_P1_DIGIT_X   = 15
 HUD_P2_DIGIT_X   = 69
 HUD_P1_ICON_X    = 7
 HUD_P2_ICON_X    = 61
-HUD_CATS_Y       = 96
-HUD_KITTENS_Y    = 122   ;; kitten icon top; its digit starts 1 px above
+HUD_CATS_Y       = 91
+HUD_KITTENS_Y    = 117   ;; kitten icon top; its digit starts 1 px above
 TURN_BAR_X       = 33    ;; "Pn TURN" text
-TURN_BAR_Y       = 37
+TURN_BAR_Y       = 32
 
 ;;------------------------------------------------------------------------------
 ;; Match state constants
@@ -75,7 +75,7 @@ BOARD_P2_KITTEN      = 4
 ;;   GRID_COLS / ROWS  : grid dimensions
 ;;------------------------------------------------------------------------------
 GRID_FIRST_CELL_X    = 25   ;; px 50
-GRID_FIRST_CELL_Y    = 55
+GRID_FIRST_CELL_Y    = 50
 GRID_CELL_W          = 5    ;; byte pitch (9 px body + 1 px black)
 GRID_CELL_H          = 19   ;; px pitch (17 px body + 2 px black)
 GRID_FRAME_H         = 17   ;; px of the cell covered by cursor/markers
@@ -101,6 +101,8 @@ MATCH_MAX_GRADUATE_CANDIDATES = 8
 ;;------------------------------------------------------------------------------
 CURSOR_COLOR         = 0x3C
 BLOCKED_CURSOR_COLOR = 0xF0  ;; pen 5 (Orange) both pixels: blocked-toggle flash
+PREVIEW_PUSH_COLOR   = 0xF3  ;; bright cyan: a piece moves to another cell
+PREVIEW_EJECT_COLOR  = 0xF0  ;; orange: a piece leaves the board
 
 ;; Last-move marker: pen 15 (bright white, firmware 26) — maximum contrast
 ;; against the board art; distinct from cursor (yellow) and the blocked-cursor
@@ -134,6 +136,7 @@ WIN_MUSIC_FRAMES     = 150   ;; ~3 seconds
 .globl man_match_player2
 .globl man_match_num_players      ;; 1 or 2
 .globl _match_cancelled           ;; 1 when player confirmed abandon
+.globl _match_winner              ;; 0=abandon, 1=P1, 2=P2
 
 ;; Exported for AI module use
 .globl _match_board               ;; 36-byte row-major board array
@@ -149,6 +152,9 @@ WIN_MUSIC_FRAMES     = 150   ;; ~3 seconds
 .globl _match_collect_trio_candidates
 .globl _match_candidate_list
 .globl _match_candidate_count
+.globl _match_graduate_candidates
+.globl _match_graduate_candidate_count
+.globl _match_collect_graduate_candidates
 .globl _match_graduate_or_win
 .globl _match_check_cat_lines
 .globl _last_move_row

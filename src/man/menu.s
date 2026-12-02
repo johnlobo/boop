@@ -21,34 +21,49 @@
 .include "sys/uitext.h.s"
 .include "sys/input.h.s"
 .include "sys/util.h.s"
+.include "man/save.h.s"
+.include "man/game.h.s"
 
 
 .module man_menu
 
-;; Pantalla de titulo (assets/ui/mockups/title.png).
-;; Opciones: texto centrado (x = 40 - longitud, en bytes); la seleccionada va
-;; sobre el boton amarillo en negro, las demas en blanco sobre azul.
-MENU_BTN_X       = 18         ;; boton: x en bytes (36 px)
-MENU_BTN_DY      = 3          ;; boton empieza 3 lineas sobre el texto
-MENU_NUM_OPTIONS = 3
+;; Pantalla de titulo (assets/ui/mockups/title.png). Arriba/abajo eligen fila,
+;; izquierda/derecha cambian el valor y Enter inicia el modo elegido. GAME ofrece Ascension,
+;; 1 Player y 2 Players; START solo aparece con Ascension. Cada fila visible
+;; usa una caja de 96x16 px (amarilla la elegida). Al moverse solo se repintan
+;; las filas que cambian.
+MENU_BTN_X       = 16         ;; caja: x en bytes
+MENU_BTN_W       = 48
+MENU_BTN_DY      = 3          ;; la caja empieza 3 lineas sobre el texto
+MENU_BTN_H       = 16
+MENU_ROW_Y       = 105        ;; texto de la primera fila
+MENU_ROW_PITCH   = 21         ;; (x21 en _menu_draw_row)
+MENU_LABEL_X     = 17
+MENU_VALUE_X     = 37
+MENU_HELP_X      = 36
+MENU_ROWS        = 4
+MENU_ROW_GAME    = 0
+MENU_ROW_START   = 1
+MENU_ROW_PUSH    = 2
+MENU_ROW_HELP    = 3
 
 .area _DATA
 
-_menu_opt1_string:  .asciz "ONE PLAYER"
-_menu_opt2_string:  .asciz "TWO PLAYERS"
-_menu_opt3_string:  .asciz "HELP"
-_menu_hint_string:  .asciz "ARROWS MOVE   ENTER SELECT"
+_menu_game_label:   .asciz "GAME"
+_menu_start_label:  .asciz "START"
+_menu_push_label:   .asciz "PUSH HELP"
+_menu_help_label:   .asciz "HELP"
+_menu_val_ascension:.asciz "< ASCENSION >"
+_menu_val_solo:     .asciz "< 1 PLAYER  >"
+_menu_val_versus:   .asciz "< 2 PLAYERS >"
+_menu_val_new:      .asciz "<    NEW    >"
+_menu_val_continue: .asciz "< CONTINUE  >"
+_menu_val_only_new: .asciz "     NEW     "    ;; sin partida guardada
+_menu_val_on:       .asciz "<    ON     >"
+_menu_val_off:      .asciz "<    OFF    >"
+_menu_hint_string:  .asciz "ARROWS CHOOSE   ENTER SELECT"
+_menu_music_string: .asciz "M MUSIC ON/OFF"
 _menu_star_string:  .asciz "+"    ;; el caracter se cambia por estrella
-
-;; Por opcion: cadena, x del texto en bytes, y del texto (de la maqueta)
-_menu_options:
-   .dw _menu_opt1_string
-   .db 30, 112
-   .dw _menu_opt2_string
-   .db 29, 136
-   .dw _menu_opt3_string
-   .db 36, 154
-MENU_OPT_SIZE = 4
 
 ;; Estrellas: x en bytes, y, pen, glyph ('+' centro en pixel impar, '*' par)
 _menu_stars:
@@ -59,8 +74,12 @@ _menu_stars:
    .db 59, 72, PEN_SKY_BLUE,    '+
 MENU_NUM_STARS = 5
 
-man_menu_selected::  .db 0      ;; 0 = ONE PLAYER, 1 = TWO PLAYERS, 2 = HELP
-man_menu_confirmed:: .db 0      ;; 0 = not confirmed, 1 = ONE PLAYER, 2 = TWO PLAYERS, 3 = HELP
+man_menu_selected::  .db 0      ;; fila elegida
+man_menu_confirmed:: .db 0      ;; 1=solo,2=versus,3=new,4=continue,5=help
+man_menu_game::      .db 0      ;; 0=Ascension, 1=1 Player, 2=2 Players
+man_menu_asc::       .db 0      ;; 0=NEW, 1=CONTINUE
+_mdr_row:            .db 0
+_mdr_y:              .db 0
 
 .area _CODE
 
@@ -68,92 +87,139 @@ man_menu_confirmed:: .db 0      ;; 0 = not confirmed, 1 = ONE PLAYER, 2 = TWO PL
 ;;
 ;; man_menu_draw
 ;;
-;;  Draws the three options. Two passes: unselected options first (blue
-;;  box + white text), then the selected one (yellow button + black
-;;  text), because the button overlaps the next option's box.
-;;  Input:
-;;  Output:
+;;  Draws the four menu rows.
 ;;  Modified: AF, BC, DE, HL
 ;;
 man_menu_draw::
    xor a
-   call _mmd_pass                    ;; pass 0: unselected
-   ld a, #1                          ;; pass 1: selected
-_mmd_pass:
-   ld (_mmd_want_sel), a
-   ld hl, #_menu_options
-   ld b, #0                          ;; option index
 _mmd_loop:
-   push bc
-   push hl
-   ld a, (man_menu_selected)
-   sub b                             ;; 0 if this option is selected
-   jr z, _mmd_is_sel
-   ld a, #1
-_mmd_is_sel:
-   xor #1                            ;; A = 1 selected, 0 unselected
-   ld c, a
-   ld a, (_mmd_want_sel)
-   cp c
-   jr nz, _mmd_next
-   inc hl                            ;; skip string pointer
-   inc hl
-   inc hl                            ;; skip x
-   ld a, (hl)                        ;; text y
-   ld (_mmd_text_y), a
+   push af
+   call _menu_draw_row
+   pop af
+   inc a
+   cp #MENU_ROWS
+   jr nz, _mmd_loop
+   ret
+
+;;-----------------------------------------------------------------
+;; _menu_draw_row
+;;  Input:  A = row (0..3)
+;;  Modified: AF, BC, DE, HL
+;;
+_menu_draw_row:
+   ld (_mdr_row), a
+   ld e, a
+   add a, a
+   add a, a
+   add a, e                          ;; x5
+   add a, a
+   add a, a                          ;; x20
+   add a, e                          ;; x21
+   add a, #MENU_ROW_Y
+   ld (_mdr_y), a
    sub #MENU_BTN_DY
    ld b, a
    ld c, #MENU_BTN_X
    ld de, #CPCT_VMEM_START_ASM
-   call cpct_getScreenPtr_asm        ;; HL = button area
-   ex de, hl
-   ld a, (_mmd_want_sel)
+   call cpct_getScreenPtr_asm
+   ex de, hl                         ;; DE = box
+   ld a, (_mdr_row)
+   cp #MENU_ROW_START
+   jr nz, _mdr_check_selected
+   ld a, (man_menu_game)
    or a
-   jr z, _mmd_unselected
-   ld hl, #_s_menu_button
-   ld c, #S_MENU_BUTTON_W
-   ld b, #S_MENU_BUTTON_H
-   call cpct_drawSprite_asm
+   jr z, _mdr_check_selected
+   ;; The second line belongs only to Ascension. Clear the old contents
+   ;; when GAME switches to a quick match.
+   ld a, #PATTERN_BLUE
+   ld c, #MENU_BTN_W
+   ld b, #MENU_BTN_H
+   jp cpct_drawSolidBox_asm
+_mdr_check_selected:
+   ld a, (_mdr_row)
+   ld hl, #man_menu_selected
+   cp (hl)
+   jr nz, _mdr_unselected
+   ld a, #PAT_YELLOW
+   ld c, #MENU_BTN_W
+   ld b, #MENU_BTN_H
+   call cpct_drawSolidBox_asm
    ld l, #PEN_BLACK
    ld h, #PEN_YELLOW
-   jr _mmd_text
-_mmd_unselected:
+   jr _mdr_colors
+_mdr_unselected:
    ld a, #PATTERN_BLUE
-   ld c, #S_MENU_BUTTON_W
-   ld b, #S_MENU_BUTTON_H
+   ld c, #MENU_BTN_W
+   ld b, #MENU_BTN_H
    call cpct_drawSolidBox_asm
    ld l, #PEN_WHITE
    ld h, #PEN_BLUE
-_mmd_text:
+_mdr_colors:
    call sys_uitext_set_colors
-   pop hl                            ;; option entry
+   ld a, (_mdr_row)
+   cp #MENU_ROW_HELP
+   jr nz, _mdr_labelled
+   ld c, #MENU_HELP_X
+   ld hl, #_menu_help_label
+   jr _mdr_text
+
+_mdr_labelled:
+   ld hl, #_menu_game_label
+   or a
+   jr z, _mdr_label
+   ld hl, #_menu_start_label
+   cp #MENU_ROW_START
+   jr z, _mdr_label
+   ld hl, #_menu_push_label
+_mdr_label:
+   ld c, #MENU_LABEL_X
+   call _mdr_text
+   ld a, (_mdr_row)
+   or a
+   jr z, _mdr_val_game
+   cp #MENU_ROW_START
+   jr z, _mdr_val_asc
+   ld a, (_push_help_enabled)
+   or a
+   ld hl, #_menu_val_off
+   jr z, _mdr_value
+   ld hl, #_menu_val_on
+   jr _mdr_value
+_mdr_val_game:
+   ld a, (man_menu_game)
+   or a
+   ld hl, #_menu_val_ascension
+   jr z, _mdr_value
+   dec a
+   ld hl, #_menu_val_solo
+   jr z, _mdr_value
+   ld hl, #_menu_val_versus
+   jr _mdr_value
+_mdr_val_asc:
+   ld a, (save_valid)
+   or a
+   ld hl, #_menu_val_only_new
+   jr z, _mdr_value
+   ld a, (man_menu_asc)
+   or a
+   ld hl, #_menu_val_new
+   jr z, _mdr_value
+   ld hl, #_menu_val_continue
+_mdr_value:
+   ld c, #MENU_VALUE_X
+   ;; fall through
+
+;; C = x in bytes, HL = string; draws on the current row
+_mdr_text:
    push hl
-   ld e, (hl)
-   inc hl
-   ld d, (hl)
-   inc hl
-   ld c, (hl)                        ;; C = x
-   push de                           ;; string
-   ld a, (_mmd_text_y)
+   ld a, (_mdr_y)
    ld b, a
    ld de, #CPCT_VMEM_START_ASM
    call cpct_getScreenPtr_asm
    ex de, hl                         ;; DE = video
-   pop hl                            ;; HL = string
-   ld a, #UITEXT_DOUBLE
-   call sys_uitext_draw
-_mmd_next:
    pop hl
-   ld bc, #MENU_OPT_SIZE
-   add hl, bc
-   pop bc
-   inc b
-   ld a, b
-   cp #MENU_NUM_OPTIONS
-   jr nz, _mmd_loop
-   ret
-_mmd_want_sel: .db 0
-_mmd_text_y: .db 0
+   ld a, #UITEXT_DOUBLE
+   jp sys_uitext_draw
 
 ;;-----------------------------------------------------------------
 ;;
@@ -208,34 +274,37 @@ _mds_star:
    pop bc
    djnz _mds_star
 
-   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 21, 174
-   ld a, #PATTERN_BRIGHT_BLUE
-   ld c, #38
-   ld b, #1
-   call cpct_drawSolidBox_asm
-
    ld l, #PEN_PASTEL_CYAN
    ld h, #PEN_BLUE
    call sys_uitext_set_colors
-   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 14, 183
+   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 12, 184
    ld hl, #_menu_hint_string
-   ld a, #UITEXT_DOUBLE
+   ld a, #UITEXT_SINGLE
+   call sys_uitext_draw
+   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 26, 193
+   ld hl, #_menu_music_string
+   ld a, #UITEXT_SINGLE
    jp sys_uitext_draw
 
 ;;-----------------------------------------------------------------
 ;;
 ;; man_menu_init
 ;;
-;;  Initializes and draws the main menu
-;;  Input:
-;;  Output:
+;;  Draws the whole title screen. Only used when coming from another screen.
+;;  ASCENSION starts on CONTINUE when there is a saved game, so that Enter
+;;  does not overwrite it by accident.
 ;;  Modified: AF, BC, DE, HL
 ;;
 man_menu_init::
    xor a
    ld (man_menu_selected), a
    ld (man_menu_confirmed), a
-
+   ld a, (save_valid)
+   or a
+   jr z, _mmi_asc
+   ld a, #1
+_mmi_asc:
+   ld (man_menu_asc), a
    call sys_util_fadeOut
    call _menu_draw_static
    call man_menu_draw
@@ -247,8 +316,6 @@ man_menu_init::
 ;; man_menu_update
 ;;
 ;;  Updates the main menu each frame: cursor navigation and confirm.
-;;  Input:
-;;  Output:
 ;;  Modified: AF, BC, DE, HL
 ;;
 man_menu_update::
@@ -260,30 +327,115 @@ man_menu_update::
 
 _menu_input_up::
    ld a, (man_menu_selected)
+   cp #MENU_ROW_PUSH
+   jr nz, _miu_up_simple
+   ld a, (man_menu_game)
    or a
-   jr z, _miu_up_wrap
+   ld a, #MENU_ROW_START
+   jr z, _miu_move
+   xor a                             ;; skip empty START row
+   jr _miu_move
+_miu_up_simple:
    dec a
-   jr _miu_up_done
-_miu_up_wrap:
-   ld a, #MENU_NUM_OPTIONS-1
-_miu_up_done:
-   ld (man_menu_selected), a
-   jp man_menu_draw                  ;; tail call: redraw + ret to caller
+   jr _miu_move
 
 _menu_input_down::
    ld a, (man_menu_selected)
-   cp #MENU_NUM_OPTIONS-1
-   jr z, _miu_down_wrap
+   or a
+   jr nz, _miu_down_simple
+   ld a, (man_menu_game)
+   or a
+   ld a, #MENU_ROW_START
+   jr z, _miu_move
+   ld a, #MENU_ROW_PUSH              ;; skip empty START row
+   jr _miu_move
+_miu_down_simple:
    inc a
-   jr _miu_down_done
-_miu_down_wrap:
-   xor a
-_miu_down_done:
+_miu_move:
+   and #(MENU_ROWS - 1)              ;; wraps both ways (4 rows)
+   ld e, a
+   ld a, (man_menu_selected)         ;; row to unhighlight
+   ld d, a
+   ld a, e
    ld (man_menu_selected), a
-   jp man_menu_draw                  ;; tail call: redraw + ret to caller
+   push de
+   ld a, d
+   call _menu_draw_row
+   pop de
+   ld a, e
+   jp _menu_draw_row
+
+_menu_input_left::
+   ld b, #0
+   jr _mic_dispatch
+
+_menu_input_right::
+   ld b, #1
+_mic_dispatch:
+   ld a, (man_menu_selected)
+   cp #MENU_ROW_HELP
+   ret z
+   or a
+   jr z, _mic_game
+   cp #MENU_ROW_PUSH
+   ld hl, #_push_help_enabled
+   jr z, _mic_flip
+   ld a, (save_valid)                ;; START: nothing to continue
+   or a
+   ret z
+   ld hl, #man_menu_asc
+_mic_flip:
+   ld a, (hl)
+   xor #1
+   ld (hl), a
+   ld a, (man_menu_selected)
+   jp _menu_draw_row
+
+_mic_game:
+   ld a, (man_menu_game)
+   ld c, a
+   ld a, b
+   or a
+   ld a, c
+   jr nz, _mic_game_right
+   dec a
+   cp #0xFF
+   jr nz, _mic_game_set
+   ld a, #2
+   jr _mic_game_set
+_mic_game_right:
+   inc a
+   cp #3
+   jr nz, _mic_game_set
+   xor a
+_mic_game_set:
+   ld (man_menu_game), a
+   ld a, #MENU_ROW_GAME
+   call _menu_draw_row
+   ld a, #MENU_ROW_START
+   jp _menu_draw_row
 
 _menu_input_confirm::
    ld a, (man_menu_selected)
-   inc a                             ;; 1=ONE PLAYER, 2=TWO PLAYERS, 3=HELP
+   or a
+   jr z, _mico_game
+   cp #MENU_ROW_START
+   jr z, _mico_asc
+   cp #MENU_ROW_PUSH
+   jr z, _menu_input_right
+   ld a, #5                          ;; HELP
+   jr _mico_set
+_mico_game:
+   ld a, (man_menu_game)
+   or a
+   jr nz, _mico_quick
+   jr _mico_asc                      ;; launch the selected NEW/CONTINUE value
+_mico_quick:
+   ;; GAME values 1/2 are leaf choices 1/2.
+   jr _mico_set
+_mico_asc:
+   ld a, (man_menu_asc)
+   add a, #3                         ;; 3 = new, 4 = continue
+_mico_set:
    ld (man_menu_confirmed), a
    ret

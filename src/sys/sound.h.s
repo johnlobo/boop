@@ -48,3 +48,5 @@ SND_CH_C = 2
 .globl sys_sound_start_win_music
 .globl sys_sound_start_lose_music
 .globl sys_sound_play_sfx
+.globl sys_sound_poll_mute_key
+.globl _snd_music_muted

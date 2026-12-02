@@ -19,6 +19,8 @@
 ;;------------------------------------------------------------------------------
 .globl man_menu_selected
 .globl man_menu_confirmed
+.globl man_menu_game
+.globl man_menu_asc
 
 ;;------------------------------------------------------------------------------
 ;; Global routines

@@ -86,6 +86,12 @@ ZERO_KEYS_ACTIVATED = #0xFF
 .globl _s_ai_icon_4
 .globl _s_cell_blue
 .globl _s_cell_teal
+.globl _s_cell_1a
+.globl _s_cell_1b
+.globl _s_cell_2a
+.globl _s_cell_2b
+.globl _s_cell_3a
+.globl _s_cell_3b
 .globl _s_cat_0
 .globl _s_kitten_0
 .globl _s_hud_cat_0
@@ -123,11 +129,13 @@ S_AI_ICON_W = 6             ;; mascara entrelazada: 12 bytes por linea
 S_AI_ICON_H = 13
 
 PEN_BLACK        = 0
+PEN_RED          = 3
 PEN_PASTEL_YELLOW = 4
 PEN_ORANGE       = 5
 PEN_BRIGHT_BLUE  = 2
 PEN_YELLOW       = 6
 PEN_PASTEL_CYAN  = 7
+PEN_GREEN        = 9
 PEN_PASTEL_BLUE  = 11
 PEN_SKY_BLUE     = 12
 PEN_BRIGHT_CYAN  = 13

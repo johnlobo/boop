@@ -102,6 +102,15 @@ _ai_lines_resolved:     .db 0
 _ai_line_invalid:       .db 0
 _ai_line_has_kitten:    .db 0
 _ai_cat_win_target:     .db 0
+_ai_choice_index:       .db 0
+_ai_choice_current:     .db 0
+_ai_choice_center:      .db 0
+_ai_choice_best:        .db 0
+_ai_choice_best_score:  .db 0
+_ai_choice_best_center: .db 0
+_ai_choice_score:       .db 0
+_ai_choice_window_ptr:  .dw 0
+_ai_choice_saved:       .ds 3
 _ai_cursor_col_backup:  .db 0
 _ai_cursor_row_backup:  .db 0
 _ai_cursor_piece_backup:.db 0
@@ -490,14 +499,22 @@ _ai_score_one_candidate:
    ;; === Place piece + boop (no animation) ===
    call _ai_place_no_animate
 
-   ;; Apply the same rule order as _match_place_piece:
-   ;;   boop -> mixed-line conversion -> cat win -> empty-reserve resolution.
+   ;; Apply the same rule order as _match_place_piece: an adult-cat line
+   ;; wins before an overlapping mixed trio can remove any of its cats.
    ;; UI, sound and animation are intentionally omitted.
-   call _ai_resolve_p2_lines
    call _ai_has_p2_cat_win
    ld (_ai_line_win), a
+   or a
+   jr nz, _asoc_cat_line_wins
+   call _ai_resolve_p2_lines
    call _ai_simulate_reserve_empty
    ld (_ai_grad_win), a              ;; 1 = this move wins via graduation exhaustion
+   jr _asoc_after_rules
+_asoc_cat_line_wins:
+   xor a
+   ld (_ai_lines_resolved), a
+   ld (_ai_grad_win), a
+_asoc_after_rules:
 
    ;; === Evaluate ===
    ;; Score accumulates in _ai_score (memory), NOT in D: the counting
@@ -723,11 +740,9 @@ _apna_kitten:
 ;;
 ;; _ai_resolve_p2_lines
 ;;
-;;  Pure simulation equivalent of _match_check_lines for a P2 turn. Scans
-;;  windows in table order (horizontal, vertical, \, /) and resolves AT MOST
-;;  ONE: the real rule is exactly one trio per turn (if a move creates
-;;  several simultaneous candidates, a human player picks one — the AI just
-;;  takes the first found, same table order). A window made entirely of P2
+;;  Pure simulation equivalent of _match_check_lines for a P2 turn. Resolves
+;;  at most one trio, choosing the best result with the same routine used
+;;  by the real AI turn. A window made entirely of P2
 ;;  pieces and containing at least one kitten is removed; all three pieces
 ;;  return as cats. All-cat windows are skipped (that's the win check's job).
 ;;  Output: _ai_lines_resolved = 1 if a trio was resolved, 0 otherwise
@@ -736,70 +751,215 @@ _apna_kitten:
 _ai_resolve_p2_lines:
    xor a
    ld (_ai_lines_resolved), a
-   ld iy, #_match_threat_windows    ;; shared 80-window table (match.s)
-   ld b, #80
-_arp2l_window:
-   push bc
-   xor a
-   ld (_ai_line_invalid), a
-   ld (_ai_line_has_kitten), a
-   ld c, #3
-_arp2l_cell:
-   ld e, 0(iy)
-   inc iy
-   ld d, #0
-   ld hl, #_match_board
-   add hl, de
-   ld a, (hl)
-   cp #BOARD_P2_CAT
-   jr z, _arp2l_cell_done
-   cp #BOARD_P2_KITTEN
-   jr nz, _arp2l_invalid
-   ld a, #1
-   ld (_ai_line_has_kitten), a
-   jr _arp2l_cell_done
-_arp2l_invalid:
-   ld a, #1
-   ld (_ai_line_invalid), a
-_arp2l_cell_done:
-   dec c
-   jr nz, _arp2l_cell
-
-   ld a, (_ai_line_invalid)
+   call _match_collect_trio_candidates
+   ld a, (_match_candidate_count)
    or a
-   jr nz, _arp2l_next
-   ld a, (_ai_line_has_kitten)
-   or a
-   jr z, _arp2l_next                ;; all cats: preserve winning line
-
-   ;; IY points to the next entry; clear the three offsets just consumed.
-   ld e, -3(iy)
+   ret z
+   cp #2
+   jr c, _arp2l_first
+   call _ai_choose_trio
+   jr _arp2l_chosen
+_arp2l_first:
+   ld a, (_match_candidate_list)
+_arp2l_chosen:
+   call _ai_window_pointer
+   ld b, #3
+_arp2l_clear:
+   ld e, (hl)
+   inc hl
    ld d, #0
+   push hl
    ld hl, #_match_board
    add hl, de
    ld (hl), #BOARD_EMPTY
-   ld e, -2(iy)
-   ld hl, #_match_board
-   add hl, de
-   ld (hl), #BOARD_EMPTY
-   ld e, -1(iy)
-   ld hl, #_match_board
-   add hl, de
-   ld (hl), #BOARD_EMPTY
-
+   pop hl
+   djnz _arp2l_clear
    ld hl, #(man_match_player2 + Player_cats)
    inc (hl)
    inc (hl)
    inc (hl)
    ld hl, #_ai_lines_resolved
    inc (hl)
-   pop bc                            ;; unwind the loop's saved counter
-   ret                                ;; only one trio resolves per real turn —
-                                       ;; stop at the first match (table order:
-                                       ;; h, v, diag \, diag /), don't keep scanning
-_arp2l_next:
+   ret
+
+;; Choose the result that preserves the most P2 adjacency and adult cats.
+;; The same function is used by actual turns and candidate simulation.
+;; Ties retain scan order for deterministic play.
+_ai_choose_trio::
+   xor a
+   ld (_ai_choice_index), a
+_act_loop:
+   ld a, (_ai_choice_index)
+   ld e, a
+   ld d, #0
+   ld hl, #_match_candidate_list
+   add hl, de
+   ld a, (hl)
+   ld (_ai_choice_current), a
+   call _ai_score_trio_window
+   ld b, a
+   ld a, (_ai_choice_index)
+   or a
+   jr z, _act_select
+   ld a, (_ai_choice_best_score)
+   cp b
+   jr nc, _act_next
+_act_select:
+   ld a, b
+   ld (_ai_choice_best_score), a
+   ld a, (_ai_choice_current)
+   ld (_ai_choice_best), a
+_act_next:
+   ld hl, #_ai_choice_index
+   inc (hl)
+   ld a, (hl)
+   ld hl, #_match_candidate_count
+   cp (hl)
+   jr c, _act_loop
+   ld a, (_ai_choice_best)
+   ret
+
+;; Score a hypothetical choice without changing the live board.
+_ai_score_trio_window:
+   ld a, (_ai_choice_current)
+   call _ai_window_pointer
+   ld (_ai_choice_window_ptr), hl
+   ld de, #_ai_choice_saved
+   ld b, #3
+_astw_remove:
+   ld a, (hl)
+   inc hl
+   push hl
+   push bc
+   ld l, a
+   ld h, #0
+   ld bc, #_match_board
+   add hl, bc
+   ld a, (hl)
+   ld (de), a
+   inc de
+   ld (hl), #BOARD_EMPTY
    pop bc
-   djnz _arp2l_window
+   pop hl
+   djnz _astw_remove
+   call _ai_score_choice_board
+   ld (_ai_choice_score), a
+   call _ai_has_p2_cat_win
+   or a
+   jr z, _astw_restore_start
+   ld a, #AI_WIN_SENTINEL
+   ld (_ai_choice_score), a
+_astw_restore_start:
+   ld hl, (_ai_choice_window_ptr)
+   ld de, #_ai_choice_saved
+   ld b, #3
+_astw_restore:
+   ld a, (hl)
+   inc hl
+   push hl
+   push bc
+   ld l, a
+   ld h, #0
+   ld bc, #_match_board
+   add hl, bc
+   ld a, (de)
+   ld (hl), a
+   inc de
+   pop bc
+   pop hl
+   djnz _astw_restore
+   ld a, (_ai_choice_score)
+   ret
+
+;; A = window index, HL = pointer to its three board offsets.
+_ai_window_pointer:
+   ld l, a
+   ld h, #0
+   add hl, hl
+   ld e, a
+   ld d, #0
+   add hl, de
+   ld de, #_match_threat_windows
+   add hl, de
+   ret
+
+;; A = board score: horizontal/vertical pairs are worth 4, adult cats 2.
+_ai_score_choice_board:
+   call _ai_count_p2_piece_pairs
+   add a, a
+   add a, a
+   ld (_ai_choice_score), a
+   ld hl, #_match_board
+   ld b, #36
+_ascb_cats:
+   ld a, (hl)
+   cp #BOARD_P2_CAT
+   jr nz, _ascb_next
+   ld a, (_ai_choice_score)
+   add a, #2
+   ld (_ai_choice_score), a
+_ascb_next:
+   inc hl
+   djnz _ascb_cats
+   ld a, (_ai_choice_score)
+   ret
+
+;; When the reserve is empty, choose the kitten whose removal preserves
+;; the most adjacent P2 pieces. On a tie, graduate the least central one.
+_ai_choose_graduate::
+   xor a
+   ld (_ai_choice_index), a
+_acg_loop:
+   ld a, (_ai_choice_index)
+   ld e, a
+   ld d, #0
+   ld hl, #_match_graduate_candidates
+   add hl, de
+   ld a, (hl)
+   ld (_ai_choice_current), a
+   ld e, a
+   ld d, #0
+   ld hl, #_ai_center_table
+   add hl, de
+   ld a, (hl)
+   ld (_ai_choice_center), a
+   ld hl, #_match_board
+   add hl, de
+   ld (hl), #BOARD_EMPTY
+   call _ai_score_choice_board
+   ld b, a
+   ld a, (_ai_choice_current)
+   ld e, a
+   ld d, #0
+   ld hl, #_match_board
+   add hl, de
+   ld (hl), #BOARD_P2_KITTEN
+   ld a, (_ai_choice_index)
+   or a
+   jr z, _acg_select
+   ld a, (_ai_choice_best_score)
+   cp b
+   jr c, _acg_select
+   jr nz, _acg_next
+   ld a, (_ai_choice_center)
+   ld hl, #_ai_choice_best_center
+   cp (hl)
+   jr nc, _acg_next
+_acg_select:
+   ld a, b
+   ld (_ai_choice_best_score), a
+   ld a, (_ai_choice_center)
+   ld (_ai_choice_best_center), a
+   ld a, (_ai_choice_current)
+   ld (_ai_choice_best), a
+_acg_next:
+   ld hl, #_ai_choice_index
+   inc (hl)
+   ld a, (hl)
+   ld hl, #_match_graduate_candidate_count
+   cp (hl)
+   jr c, _acg_loop
+   ld a, (_ai_choice_best)
    ret
 
 ;;-----------------------------------------------------------------
@@ -826,21 +986,26 @@ _ai_simulate_reserve_empty:
    or a
    jr nz, _asre_no
 
-   ;; Reserve empty: scan for a P2 kitten to graduate
-   ld hl, #_match_board
-   ld b, #36
-_asre_scan:
-   ld a, (hl)
-   cp #BOARD_P2_KITTEN
-   jr z, _asre_graduate
-   inc hl
-   djnz _asre_scan
-
+   call _match_collect_graduate_candidates
+   ld a, (_match_graduate_candidate_count)
+   or a
+   jr nz, _asre_candidates
    ;; No kitten found anywhere → all 8 P2 pieces are cats → this move wins
    ld a, #1
    ret
 
+_asre_candidates:
+   cp #2
+   jr c, _asre_first
+   call _ai_choose_graduate
+   jr _asre_graduate
+_asre_first:
+   ld a, (_match_graduate_candidates)
 _asre_graduate:
+   ld e, a
+   ld d, #0
+   ld hl, #_match_board
+   add hl, de
    ld (hl), #BOARD_EMPTY
    ld ix, #man_match_player2
    inc Player_cats(ix)

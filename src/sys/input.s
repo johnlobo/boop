@@ -30,6 +30,8 @@
 .globl _menu_input_up
 .globl _menu_input_down
 .globl _menu_input_confirm
+.globl _menu_input_left
+.globl _menu_input_right
 
 .globl _match_input_up
 .globl _match_input_down
@@ -38,6 +40,7 @@
 .globl _match_input_space
 .globl _match_input_enter
 .globl _match_input_esc
+.globl _match_input_help_toggle
 
 .area _DATA
 
@@ -46,6 +49,8 @@ _sys_input_debounce: .db 0      ;; 0=ready, 1=waiting for all keys to release
 sys_input_menu_key_actions::
     .dw Key_CursorUp,    _menu_input_up
     .dw Key_CursorDown,  _menu_input_down
+    .dw Key_CursorLeft,  _menu_input_left
+    .dw Key_CursorRight, _menu_input_right
     .dw Key_Return,      _menu_input_confirm
     .dw 0
 
@@ -57,6 +62,7 @@ sys_input_match_key_actions::
     .dw Key_Space,       _match_input_space
     .dw Key_Return,      _match_input_enter
     .dw Key_Esc,         _match_input_esc
+    .dw Key_H,           _match_input_help_toggle
     .dw 0
 
 sys_input_key_actions::
@@ -104,6 +110,9 @@ sys_input_clean_buffer::
 ;;  Modified: 
 ;;
 sys_input_wait4anykey::
+    call cpct_isAnyKeyPressed_asm   ;; first let go of the key that got us here
+    or a
+    jr nz, sys_input_wait4anykey
     ld hl, #0
 _siw_loop:
     push hl
@@ -112,6 +121,8 @@ _siw_loop:
     pop hl
     inc hl
     jr z, _siw_loop
+    ld a, #1                        ;; this press is spent: the next screen
+    ld (_sys_input_debounce), a     ;; must not act on it
     ret
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

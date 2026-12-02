@@ -587,7 +587,7 @@ PLY_AKG_CHANNEL3_SETINSTRUMENTSTEP: ld (PLY_AKG_CHANNEL3_INSTRUMENTSTEP+2),a
     ld a,d
     exx
     ld (PLY_AKG_PSGREG45_INSTR+1),hl
-    call PLY_AKG_PLAYSOUNDEFFECTSSTREAM
+    call _boop_mix_effects
 PLY_AKG_SENDPSGREGISTERS: ld bc,#63104
     ld e,#192
     out (c),e
@@ -2757,3 +2757,19 @@ BOOP_FXSOUNDEFFECTS_SOUND4: .db 0
     .db 82
     .db 1
     .db 4
+;; --- boop: music mute (assets/sound/mute_hook.s) ---
+;; Replaces the player's call to its sound effect mixer. A = music mixer.
+;; When muted, drops the three music volumes and closes every channel; the
+;; effects are mixed on top as usual.
+.globl _snd_music_muted
+_boop_mix_effects:
+    ld hl,#_snd_music_muted
+    bit 0,(hl)
+    jr z,_boop_mix_go
+    ld hl,#0
+    ld (PLY_AKG_PSGREG9),hl
+    xor a
+    ld (PLY_AKG_PSGREG8),a
+    ld a,#63
+_boop_mix_go:
+    jp PLY_AKG_PLAYSOUNDEFFECTSSTREAM

@@ -43,3 +43,5 @@
 ;; PUBLIC METHODS
 ;;===============================================================================
 .globl sys_system_disable_firmware
+.globl sys_system_enable_firmware
+.globl sys_system_restore_game_irq

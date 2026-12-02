@@ -84,7 +84,8 @@ man_menu_level_init::
    xor a
    ld (man_menu_level_done), a
    ld (man_menu_level_selected), a
-   ld (_menu_level_debounce), a
+   inc a
+   ld (_menu_level_debounce), a     ;; the Enter that opened this menu may still be down
 
    call sys_util_fadeOut
    call _menu_level_draw_static

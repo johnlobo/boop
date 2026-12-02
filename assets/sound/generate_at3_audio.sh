@@ -51,4 +51,13 @@ EOF
 # stable in Git on all hosts.
 perl -pi -e 's/[ \t\r]+$//' "$project_root/src/audio/BoopAudioAT3.s"
 
+# Music mute (M key): route the effect mixer through our hook.
+perl -pi -e 's/\bcall PLY_AKG_PLAYSOUNDEFFECTSSTREAM\b/call _boop_mix_effects/' \
+  "$project_root/src/audio/BoopAudioAT3.s"
+grep -q 'call _boop_mix_effects' "$project_root/src/audio/BoopAudioAT3.s" || {
+  echo "Mute hook: effect mixer call not found in the player." >&2
+  exit 1
+}
+cat "$project_root/assets/sound/mute_hook.s" >> "$project_root/src/audio/BoopAudioAT3.s"
+
 echo "Generated src/audio/BoopAudioAT3.s"
