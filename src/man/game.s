@@ -45,7 +45,7 @@ GAME_STATE_AI_SELECT = 3   ;; AI level picker (1-player only)
 .area _DATA
 
 _game_state:         .db 0
-_game_loaded_string: .asciz " GAME LOADED - V.124"
+_game_loaded_string: .asciz " GAME LOADED - V.125"
 _campaign_active:: .db 0
 _campaign_stage::  .db 0
 _push_help_enabled:: .db 0

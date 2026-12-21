@@ -27,7 +27,7 @@ Para continuar en otro momento, conserva una copia **escribible** del disco con 
 
 ## Compilar y comprobar
 
-Requiere CPCtelera, con `CPCT_PATH` apuntando a su instalación. `make` genera `boop.dsk`, `boop.sna` y `boop.cdt`.
+Requiere CPCtelera, con `CPCT_PATH` apuntando a su instalación. `make` genera `boop.dsk`, `boop.sna` y `boop.cdt`. Las pruebas con emulador necesitan Pillow (`pip install -r tests/requirements.txt`).
 
 ```sh
 make
@@ -37,7 +37,7 @@ python3 tests/boop_smoke.py
 python3 tests/campaign_smoke.py
 ```
 
-Las pruebas con emulador usan `../tools/BluePixel/build/bluepixel-headless` y sus ROM. Los recursos de interfaz se explican en [assets/ui/README.md](assets/ui/README.md), y la generación de audio en [assets/sound/AT3_AUDIO.md](assets/sound/AT3_AUDIO.md).
+`make test` ejecuta las reglas en Z80 y comprueba en `obj/boop.map` que el código y los datos del guardado quedan entre `0x4000` y `0xBFFF` y que el binario no llega a la memoria de AMSDOS (`tests/check_memory.py`). Las pruebas con emulador usan `../tools/BluePixel/build/bluepixel-headless` y sus ROM; las tres aceptan `--emulator` y `--rom-dir` para usar otra ruta. Los recursos de interfaz se explican en [assets/ui/README.md](assets/ui/README.md), y la generación de audio en [assets/sound/AT3_AUDIO.md](assets/sound/AT3_AUDIO.md).
 
 ## Créditos y publicación
 

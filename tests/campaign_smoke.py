@@ -6,6 +6,7 @@ Match wins are injected through debugger memory so this checks campaign state,
 AMSDOS persistence and board setup without relying on a particular AI game.
 """
 
+import argparse
 import base64
 import re
 from pathlib import Path
@@ -31,9 +32,16 @@ def addresses():
     }
 
 
+# Emulador y ROM: por defecto los de ../tools/BluePixel; main() los cambia
+# con --emulator y --rom-dir, igual que boop_smoke.py.
+EMULATOR = DEFAULT_EMULATOR
+ROM_DIR = None
+
+
 def boot(disk):
-    rom_dir = DEFAULT_EMULATOR.resolve().parent.parent / "web/roms"
-    emulator = BluePixel(DEFAULT_EMULATOR, rom_dir)
+    executable = EMULATOR.resolve()
+    rom_dir = (ROM_DIR or executable.parent.parent / "web/roms").resolve()
+    emulator = BluePixel(executable, rom_dir)
     emulator.call("disc.load", {"drive": 0, "data_base64": base64.b64encode(disk).decode()})
     emulator.frames(200)
     emulator.call("input.text", {"text": 'RUN"BOOP"\n'})
@@ -90,6 +98,12 @@ def start_round(emulator, addresses, stage, cells, kittens):
 
 
 def main():
+    global EMULATOR, ROM_DIR
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--emulator", type=Path, default=DEFAULT_EMULATOR)
+    parser.add_argument("--rom-dir", type=Path)
+    args = parser.parse_args()
+    EMULATOR, ROM_DIR = args.emulator, args.rom_dir
     symbols = addresses()
     emulator = boot((ROOT / "boop.dsk").read_bytes())
     try:
