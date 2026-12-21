@@ -20,6 +20,8 @@
 .include "common.h.s"
 
 .module render_system
+.globl cpct_setVideoMemoryPage_asm
+.globl cpct_setVideoMemoryOffset_asm
 
 ;;
 ;; Start of _DATA area 
@@ -70,6 +72,11 @@ sys_render_fill_screen::
 sys_render_init::
     ld c,#0                                 ;; Set video mode
     call cpct_setVideoMode_asm              ;;
+    ;; AMSDOS may restore the firmware CRTC base. Our screen is at 0xC000.
+    ld l, #0x30
+    call cpct_setVideoMemoryPage_asm
+    ld l, #0
+    call cpct_setVideoMemoryOffset_asm
     
     ;; Palette: pen -> colour (firmware index), PALETTE0 in cfg/image_conversion.mk
     ;;  0=Black(0)          1=Grey(13)          2=Bright Blue(2)    3=Red(3)

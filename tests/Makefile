@@ -20,6 +20,7 @@ Z80EX_CFLAGS := -I$(Z80EX_DIR) -I$(Z80EX_DIR)/include \
 
 test: $(RUNNER) game
 	./$(RUNNER) $(GAME_BIN) $(GAME_NOI)
+	python3 check_memory.py ../obj/boop.map
 
 game:
 	$(MAKE) -C ..

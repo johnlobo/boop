@@ -53,3 +53,5 @@ AI_WIN_SENTINEL    = 255   ;; score used when a winning move is found
 ;;------------------------------------------------------------------------------
 .globl man_ai_init            ;; call before each AI turn (resets eval state)
 .globl man_ai_update          ;; call every frame when it is P2's turn (1-player)
+.globl _ai_choose_trio         ;; A = best window from match candidate list
+.globl _ai_choose_graduate     ;; A = best kitten offset from graduate list

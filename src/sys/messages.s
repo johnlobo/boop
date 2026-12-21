@@ -44,6 +44,7 @@ _window_wait_for_key: .db #01
 _window_background_color: .db #00
 _window_valid: .db #00
 sys_messages_pen_bg:: .db 0     ;; set by m_msg_w_background
+sys_messages_line2::   .dw 0    ;; optional second text line (0 = none); callers clear it after
 
 _press_any_key_string: .asciz "PRESS ANY KEY"
 
@@ -94,15 +95,15 @@ sys_messages_load_window_data::
     ;; Height must be drawable and fit the optional PRESS ANY KEY line.
     ld a, b
     cp #MINIMUM_WINDOW_HEIGHT
-    jr c, _smlwd_invalid
+    jp c, _smlwd_invalid
     cp #(MAXIMUM_WINDOW_HEIGHT + 1)
-    jr nc, _smlwd_invalid
+    jp nc, _smlwd_invalid
     ld a, w_wait_for_key(iy)
     cp #1
     jr nz, _smlwd_height_ok
     ld a, w_h(iy)
     cp #WAIT_WINDOW_MIN_HEIGHT
-    jr c, _smlwd_invalid
+    jp c, _smlwd_invalid
 _smlwd_height_ok:
 
     ;; Reject y + height > 200, including 8-bit addition overflow.
@@ -128,6 +129,26 @@ _smlwd_strlen:
     djnz _smlwd_strlen
     jr _smlwd_invalid
 _smlwd_strlen_done:
+    ld hl, (sys_messages_line2)      ;; the window must also fit the second line
+    ld a, h
+    or l
+    jr z, _smlwd_len_ready
+    ld b, #(MAXIMUM_MESSAGE_CHARS + 1)
+    ld d, #0
+_smlwd_strlen2:
+    ld a, (hl)
+    or a
+    jr z, _smlwd_strlen2_done
+    inc hl
+    inc d
+    djnz _smlwd_strlen2
+    jr _smlwd_invalid
+_smlwd_strlen2_done:
+    ld a, d
+    cp c
+    jr c, _smlwd_len_ready
+    ld c, d
+_smlwd_len_ready:
     ld a, c
     sla a                            ;; two screen bytes per character
     add a, #5                        ;; border and horizontal padding
@@ -315,6 +336,24 @@ y_coord:
     ld l, w_message(iy)
     call _sms_text
 
+    ld hl, (sys_messages_line2)      ;; second line, 12 px below the first
+    ld a, h
+    or l
+    jr z, _sms_no_line2
+    ld c, w_x(iy)
+    inc c
+    inc c
+    inc c
+    ld a, w_y(iy)
+    add a, #22
+    ld b, a
+    ld de, #CPCT_VMEM_START_ASM
+    call cpct_getScreenPtr_asm
+    ex de, hl
+    ld hl, (sys_messages_line2)
+    call _sms_text
+_sms_no_line2:
+
     ;; Draw Press Any Key
     ld a, w_wait_for_key(iy)        ;; check if we have to wait for a key
     cp #1                           ;;
@@ -347,7 +386,13 @@ wait_for_key:
     ld c, a                         ;;
 
     ld b, w_y(iy)                   ;;
-    ld a, #26                       ;; B = y + 26
+    ld hl, (sys_messages_line2)
+    ld a, h
+    or l
+    ld a, #26                       ;; B = y + 26 (38 with a second line)
+    jr z, _smwk_y
+    ld a, #38
+_smwk_y:
     add b                           ;;
     ld b, a                         ;;
     
@@ -373,6 +418,10 @@ _sms_text:
     ld a, (sys_messages_pen_bg)
     ld h, a
     ld l, #PEN_WHITE
+    cp #PEN_GREEN                      ;; light green needs dark lettering
+    jr nz, _sms_text_colors
+    ld l, #PEN_BLACK
+_sms_text_colors:
     call sys_uitext_set_colors
     pop de
     pop hl

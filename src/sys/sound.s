@@ -4,6 +4,7 @@
 
 .include "sys/sound.h.s"
 .include "../common.h.s"
+.include "cpctelera.h.s"
 
 .module sys_sound
 
@@ -13,6 +14,8 @@
 .area _DATA
 
 _snd_music_active:: .db 0    ;; 1 = interrupt handler calls PLY_AKG_PLAY each frame
+_snd_music_muted::  .db 0    ;; 1 = music silenced (M key); effects still play
+_snd_mute_key_down: .db 0
 _snd_lines_found::  .db 0    ;; set by _match_check_lines when a conversion occurs
 
 ;;
@@ -96,6 +99,31 @@ sys_sound_start_lose_music::
    call _PLY_AKG_INIT
    ld a, #1
    ld (_snd_music_active), a
+   ret
+
+;;-----------------------------------------------------------------
+;;
+;; sys_sound_poll_mute_key
+;;
+;;  Toggles the music on each new press of M. Called once per frame from
+;;  the interrupt, after the keyboard scan, so it works on every screen,
+;;  including the ones that block waiting for a key.
+;;  Modified: AF, BC, DE, HL
+;;
+sys_sound_poll_mute_key::
+   ld hl, #Key_M
+   call cpct_isKeyPressed_asm
+   ld hl, #_snd_mute_key_down
+   jr z, _sspm_released
+   bit 0, (hl)
+   ret nz                      ;; same press as before
+   ld (hl), #1
+   ld a, (_snd_music_muted)
+   xor #1
+   ld (_snd_music_muted), a
+   ret
+_sspm_released:
+   ld (hl), #0
    ret
 
 ;;-----------------------------------------------------------------

@@ -40,5 +40,6 @@ MESSAGE_BUFFER_SIZE = 3000
 .globl sys_messages_load_window_data
 .globl sys_messages_draw_window
 .globl sys_messages_show
+.globl sys_messages_line2        ;; word: optional second line for the next window
 .globl sys_messages_draw_box
 .globl sys_messages_restore_message_background

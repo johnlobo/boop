@@ -1,136 +1,150 @@
 #!/usr/bin/env python3
-"""Compara pantallas reales del juego con sus maquetas (assets/ui/mockups).
+"""Compara las pantallas de boop con sus maquetas usando BluePixel headless.
 
-Arranca boop.dsk en AmSpiriT-Lite (API REST), pulsa teclas y exige que la
-captura, reducida a 160x200 y a colores firmware, sea identica a la maqueta.
+Uso (desde la raíz del repo, después de make):
+  python3 tests/ui_smoke.py [--emulator ../tools/BluePixel/build/bluepixel-headless]
 
-Uso (desde la raiz del repo, despues de make):
-  flock /tmp/amspirit.lock python3 tests/ui_smoke.py \
-      --emulator /config/workspace/tools/amspirit-lite/run.sh [--save DIR]
+BluePixel recibe una petición JSON-RPC por línea. La captura CRTC mide
+768x270; el área visible del CPC ocupa x=64..703, y=35..234. En modo 0,
+cada píxel lógico ocupa cuatro columnas de la captura.
 """
+
 import argparse
-import io
+import base64
 import json
-import os
-import signal
-import socket
 import subprocess
 import sys
-import time
-import urllib.request
 from pathlib import Path
 
 from PIL import Image
 
+
 ROOT = Path(__file__).resolve().parents[1]
-API = ""                         # lo fija main() segun --port
-VK_UP, VK_DOWN = 153, 155        # CORE_rVK de los cursores (matriz fila 0)
-VK_ESC = 151                     # matriz fila 8, bit 2
+DEFAULT_EMULATOR = ROOT.parent / "tools/BluePixel/build/bluepixel-headless"
+KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_LEFT = 0, 1, 2, 8
+KEY_ESC = 8 * 8 + 2
 
 # (nombre, teclas desde la pantalla anterior, maqueta)
 CASES = [
     ("title", [" "], "title.png"),
-    ("title_wrap", [VK_DOWN, VK_DOWN, VK_DOWN], "title.png"),
-    ("ai_select", ["\n"], "ai_select.png"),
-    ("ai_select_wrap", [VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN], "ai_select.png"),
-    ("ai_back", [VK_ESC], "title.png"),
-    ("help", [VK_UP, "\n"], "help.png"),
-    ("help_back", ["\n"], "title.png"),
-    ("match", ["\n", "\n"], "match.png"),
-    ("match_move", [VK_DOWN, VK_UP], "match.png"),
-    ("match_esc", [VK_ESC, "n"], "match.png"),
+    ("title_wrap", [KEY_DOWN] * 4, "title.png"),
+    ("solo", [KEY_RIGHT], "title_solo.png"),
+    ("versus", [KEY_RIGHT], "title_versus.png"),
+    ("asc_again", [KEY_RIGHT], "title.png"),
+    ("asc_start", [KEY_DOWN], "title_asc.png"),
+    ("asc_no_save", [KEY_RIGHT], "title_asc.png"),
+    ("push_help_off", [KEY_DOWN], "title_off.png"),
+    ("push_help_on", [KEY_RIGHT], "title_help_selected.png"),
+    ("push_help_off_again", [KEY_LEFT], "title_off.png"),
+    ("ai_select", [KEY_UP, KEY_UP, KEY_RIGHT, "\n"], "ai_select.png"),
+    ("ai_select_wrap", [KEY_DOWN] * 4, "ai_select.png"),
+    ("ai_back", [KEY_ESC], "title_solo.png"),
+    ("help", [KEY_UP, "\n"], "help.png"),
+    ("help_page2", ["\n"], "help2.png"),
+    ("help_back", ["\n"], "title_solo.png"),
+    ("match", [KEY_RIGHT, "\n"], "match.png"),
+    ("match_move", [KEY_DOWN, KEY_UP], "match.png"),
+    ("match_esc", [KEY_ESC, "n"], "match.png"),
 ]
 
 
-def get(path):
-    with urllib.request.urlopen(API + path, timeout=3) as r:
-        return r.read()
+class BluePixel:
+    def __init__(self, executable: Path, rom_dir: Path):
+        self.proc = subprocess.Popen(
+            [str(executable), "--rom-dir", str(rom_dir)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, bufsize=1,
+        )
+        self.request_id = 0
+
+    def close(self):
+        self.proc.terminate()
+        try:
+            self.proc.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.communicate()
+
+    def call(self, method, params=None):
+        self.request_id += 1
+        request = {"jsonrpc": "2.0", "id": self.request_id,
+                   "method": method, "params": params or {}}
+        self.proc.stdin.write(json.dumps(request) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError(f"BluePixel terminó durante {method}")
+        reply = json.loads(line)
+        if "error" in reply:
+            raise RuntimeError(f"BluePixel {method}: {reply['error']}")
+        return reply["result"]
+
+    def frames(self, count=100):
+        self.call("run.frames", {"count": count})
+
+    def press(self, key):
+        if isinstance(key, int):
+            self.call("input.key", {"key": key, "down": True})
+            self.frames(5)
+            self.call("input.key", {"key": key, "down": False})
+            self.frames(60)
+        else:
+            self.call("input.text", {"text": key})
+            self.frames(100)
 
 
-def post(path, data):
-    req = urllib.request.Request(API + path, data=json.dumps(data).encode(),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=3) as r:
-        return r.read()
-
-
-def wait_typing():
-    while json.loads(get("/api/ping")).get("emu", {}).get("autotyping"):
-        time.sleep(0.2)
-
-
-def press(key):
-    if isinstance(key, int):
-        post("/api/keypress", {"vk": key})
-    else:
-        post("/api/keytype", {"text": key})
-    wait_typing()
-    time.sleep(2.5)
-
-
-def near(c):
-    return tuple(0 if v < 64 else 128 if v < 192 else 255 for v in c)
-
-
-def to_cpc(png):
-    """Recorta el borde y reduce la captura a 160x200 pixels Mode 0."""
-    sh = Image.open(io.BytesIO(png)).convert("RGB")
-    w, h = sh.size
-    xs = [x for x in range(w) if near(sh.getpixel((x, h // 2))) != (0, 0, 0)]
-    ys = [y for y in range(h) if near(sh.getpixel((w // 2, y))) != (0, 0, 0)]
-    sx, sy = (xs[-1] - xs[0] + 1) / 160, (ys[-1] - ys[0] + 1) / 200
+def to_cpc(capture):
+    """Reduce la captura CRTC a los 160x200 píxeles y colores de la maqueta."""
+    if (capture["width"], capture["height"], capture["format"]) != (768, 270, "rgba8"):
+        raise RuntimeError("Formato de screen.capture inesperado")
+    pixels = base64.b64decode(capture["data_base64"])
+    if len(pixels) != 768 * 270 * 4:
+        raise RuntimeError("Longitud de screen.capture inesperada")
+    image = Image.frombytes("RGBA", (768, 270), pixels).convert("RGB")
     out = Image.new("RGB", (160, 200))
     for y in range(200):
         for x in range(160):
-            out.putpixel((x, y), near(sh.getpixel((int(xs[0] + (x + .5) * sx),
-                                                   int(ys[0] + (y + .5) * sy)))))
+            rgb = image.getpixel((64 + x * 4 + 2, 35 + y))
+            out.putpixel((x, y), tuple(
+                0 if channel < 64 else 128 if channel < 192 else 255
+                for channel in rgb
+            ))
     return out
 
 
 def main():
-    global API
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--emulator", required=True)
-    ap.add_argument("--dsk", default=str(ROOT / "boop.dsk"))
-    ap.add_argument("--save", type=Path, help="guarda aqui las capturas")
-    ap.add_argument("--port", type=int, default=6138)
-    args = ap.parse_args()
-    API = f"http://127.0.0.1:{args.port}"
-    with socket.socket() as probe:         # otro emulador ahi = probar su juego
-        if probe.connect_ex(("127.0.0.1", args.port)) == 0:
-            sys.exit(f"puerto {args.port} ocupado por otro emulador: usa --port")
-
-    proc = subprocess.Popen([args.emulator, "--web-server",
-                             "--web-port", str(args.port), args.dsk],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True)
-    failed = 0
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--emulator", type=Path, default=DEFAULT_EMULATOR)
+    parser.add_argument("--rom-dir", type=Path)
+    parser.add_argument("--sna", type=Path, default=ROOT / "boop.sna")
+    parser.add_argument("--save", type=Path, help="guarda aquí las capturas")
+    args = parser.parse_args()
+    rom_dir = args.rom_dir or args.emulator.resolve().parent.parent / "web/roms"
+    emulator = BluePixel(args.emulator.resolve(), rom_dir.resolve())
+    failures = 0
     try:
-        for _ in range(60):
-            try:
-                get("/api/ping")
-                break
-            except OSError:
-                time.sleep(0.5)
-        time.sleep(9)                      # ROM y BASIC listos
-        post("/api/keytype", {"text": 'run"boop\n'})
-        wait_typing()
-        time.sleep(14)                     # carga de disco y "PRESS ANY KEY"
-        for name, keys, mock in CASES:
-            for k in keys:
-                press(k)
-            shot = to_cpc(get("/api/screenshot?crop=1"))
+        snapshot = base64.b64encode(args.sna.read_bytes()).decode("ascii")
+        emulator.call("snapshot.load", {"data_base64": snapshot})
+        emulator.frames(80)              # pantalla de carga: PRESS ANY KEY
+        for name, keys, mockup in CASES:
+            for key in keys:
+                emulator.press(key)
+            if name == "title":
+                emulator.frames(500)  # BIOS probe when no disk is mounted
+            shot = to_cpc(emulator.call("screen.capture"))
             if args.save:
                 args.save.mkdir(parents=True, exist_ok=True)
                 shot.save(args.save / f"{name}.png")
-            ref = Image.open(ROOT / "assets" / "ui" / "mockups" / mock).convert("RGB")
-            bad = sum(1 for y in range(200) for x in range(160)
-                      if shot.getpixel((x, y)) != ref.getpixel((x, y)))
-            print(f"{'ok' if bad == 0 else 'FALLO'} {name}: {bad} pixels distintos de {mock}")
-            failed += bad != 0
+            expected = Image.open(ROOT / "assets/ui/mockups" / mockup).convert("RGB")
+            if expected.size != shot.size:
+                raise RuntimeError(f"Tamaño de maqueta inesperado: {mockup}")
+            different = sum(a != b for a, b in zip(shot.getdata(), expected.getdata()))
+            print(f"{'ok' if not different else 'FALLO'} {name}: "
+                  f"{different} píxeles distintos de {mockup}")
+            failures += bool(different)
     finally:
-        os.killpg(proc.pid, signal.SIGTERM)
-    return 1 if failed else 0
+        emulator.close()
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

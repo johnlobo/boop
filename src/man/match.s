@@ -17,6 +17,7 @@
 .include "man/match.h.s"
 .include "man/menu.h.s"
 .include "man/ai.h.s"
+.include "man/game.h.s"
 .include "cpctelera.h.s"
 .include "../common.h.s"
 .include "sys/sound.h.s"
@@ -50,6 +51,7 @@ _match_board:: .ds 36
 ;; Turn / cursor state
 ;;
 _match_cancelled:: .db 0 ;; set to 1 when player confirms ESC → abandon match
+_match_winner::    .db 0
 _match_state::     .db 0 ;; MATCH_STATE_P1 or MATCH_STATE_P2 (exported for tests/run_rules.c)
 _cursor_col::   .db 0   ;; 0 .. GRID_COLS-1  (exported for AI module)
 _cursor_row::   .db 0   ;; 0 .. GRID_ROWS-1  (exported for AI module)
@@ -79,6 +81,15 @@ _mfwb_horiz:    .db 0   ;; 1 = 3 cols wide (horizontal line), 0 = 3 rows tall
 _cats_blink_p1: .db 0
 _cats_blink_p2: .db 0
 _match_simulation_mode:: .db 0   ;; suppress UI/SFX side effects during AI simulation
+_preview_board_backup: .ds 36
+_preview_reserves:     .ds 4    ;; P1 cats/kittens, P2 cats/kittens
+_preview_sim_mode:     .db 0
+_preview_count:        .db 0
+_preview_offsets:      .ds 16   ;; at most 8 sources and 8 destinations
+_preview_colors:       .ds 16
+_preview_scan_offset:  .db 0
+_preview_draw_index:   .db 0
+_preview_color:        .db 0
 _mbch_player:   .db 0   ;; scratch: 1/2
 _mgow_player:   .db 0   ;; scratch: 1/2 (_match_graduate_or_win)
 
@@ -192,53 +203,77 @@ _boop_dir_table:
 ;; Static chrome: turn bar, board frame and P1/P2 panels as solid boxes.
 ;; x (bytes), y, w (bytes), h, pattern. Ends with x = 0xFF.
 _match_chrome:
-   .db 23, 35, 34, 13, 0x00   ;; pens 0,0
-   .db 22, 50, 1, 123, 0x2A   ;; pens 14,0
-   .db 23, 50, 35, 123, 0x00   ;; pens 0,0
-   .db 58, 50, 1, 123, 0x15   ;; pens 0,14
-   .db 23, 51, 1, 121, 0x05   ;; pens 0,10
-   .db 24, 51, 32, 121, 0x0F   ;; pens 10,10
-   .db 56, 51, 1, 121, 0x0A   ;; pens 10,0
-   .db 24, 53, 32, 117, 0x33   ;; pens 12,12
-   .db 24, 54, 1, 115, 0x37   ;; pens 12,14
-   .db 25, 54, 30, 115, 0x3F   ;; pens 14,14
-   .db 55, 54, 1, 115, 0x3B   ;; pens 14,12
-   .db 4, 71, 1, 74, 0x7A   ;; pens 14,5
-   .db 5, 71, 15, 3, 0xF0   ;; pens 5,5
-   .db 19, 74, 1, 69, 0x7A   ;; pens 14,5
-   .db 5, 143, 15, 2, 0xF0   ;; pens 5,5
-   .db 5, 145, 15, 2, 0x00   ;; pens 0,0
-   .db 20, 73, 1, 74, 0x15   ;; pens 0,14
-   .db 6, 114, 1, 1, 0x2E   ;; pens 14,2
-   .db 7, 114, 11, 1, 0x0C   ;; pens 2,2
-   .db 59, 71, 1, 74, 0xB7   ;; pens 13,14
-   .db 59, 71, 15, 3, 0xF3   ;; pens 13,13
-   .db 74, 71, 1, 2, 0xB7   ;; pens 13,14
-   .db 74, 73, 1, 72, 0xA2   ;; pens 13,0
-   .db 59, 143, 15, 2, 0xF3   ;; pens 13,13
-   .db 59, 145, 1, 2, 0x2A   ;; pens 14,0
-   .db 60, 145, 15, 2, 0x00   ;; pens 0,0
-   .db 61, 114, 11, 1, 0x0C   ;; pens 2,2
-   .db 72, 114, 1, 1, 0x1D   ;; pens 2,14
+   .db 23, 30, 34, 13, 0x00   ;; pens 0,0
+   .db 22, 45, 1, 123, 0x3F   ;; pens 14,14: no black outline around the board
+   .db 23, 45, 35, 123, 0x3F   ;; pens 14,14
+   .db 58, 45, 1, 123, 0x3F   ;; pens 14,14
+   .db 23, 46, 1, 121, 0x0F   ;; pens 10,10
+   .db 24, 46, 32, 121, 0x0F   ;; pens 10,10
+   .db 56, 46, 1, 121, 0x0F   ;; pens 10,10
+   .db 24, 48, 32, 117, 0x33   ;; pens 12,12
+   .db 24, 49, 1, 115, 0x37   ;; pens 12,14
+   .db 25, 49, 30, 115, 0x3F   ;; pens 14,14
+   .db 55, 49, 1, 115, 0x3B   ;; pens 14,12
+   .db 4, 66, 1, 74, 0x7A   ;; pens 14,5
+   .db 5, 66, 15, 3, 0xF0   ;; pens 5,5
+   .db 19, 69, 1, 69, 0x7A   ;; pens 14,5
+   .db 5, 138, 15, 2, 0xF0   ;; pens 5,5
+   .db 5, 140, 15, 2, 0x00   ;; pens 0,0
+   .db 20, 68, 1, 74, 0x15   ;; pens 0,14
+   .db 6, 109, 1, 1, 0x2E   ;; pens 14,2
+   .db 7, 109, 11, 1, 0x0C   ;; pens 2,2
+   .db 59, 66, 1, 74, 0xB7   ;; pens 13,14
+   .db 59, 66, 15, 3, 0xF3   ;; pens 13,13
+   .db 74, 66, 1, 2, 0xB7   ;; pens 13,14
+   .db 74, 68, 1, 72, 0xA2   ;; pens 13,0
+   .db 59, 138, 15, 2, 0xF3   ;; pens 13,13
+   .db 59, 140, 1, 2, 0x2A   ;; pens 14,0
+   .db 60, 140, 15, 2, 0x00   ;; pens 0,0
+   .db 61, 109, 11, 1, 0x0C   ;; pens 2,2
+   .db 72, 109, 1, 1, 0x1D   ;; pens 2,14
    .db 0xFF
 
 _match_p1_label: .asciz "P1"
 _match_p2_label: .asciz "P2"
 _match_hint1:    .asciz "ARROWS MOVE   ENTER PLACE"
-_match_hint2:    .asciz "SPACE CHANGE CAT TYPE"
+_match_hint2:    .asciz "SPACE CAT TYPE   CYAN PUSH"
 _match_texts:
-   .db 10,  79, UITEXT_DOUBLE, PEN_ORANGE, PEN_BLUE
+   .db 10,  74, UITEXT_DOUBLE, PEN_ORANGE, PEN_BLUE
    .dw _match_p1_label
-   .db 65,  79, UITEXT_DOUBLE|UITEXT_SHIFT, PEN_BRIGHT_CYAN, PEN_BLUE
+   .db 65,  74, UITEXT_DOUBLE|UITEXT_SHIFT, PEN_BRIGHT_CYAN, PEN_BLUE
    .dw _match_p2_label
-   .db 15, 173, UITEXT_DOUBLE, PEN_WHITE, PEN_BLUE
+   .db 15, 176, UITEXT_DOUBLE, PEN_WHITE, PEN_BLUE
    .dw _match_hint1
-   .db 19, 184, UITEXT_SINGLE, PEN_PASTEL_CYAN, PEN_BLUE
+   .db 14, 190, UITEXT_SINGLE, PEN_PASTEL_CYAN, PEN_BLUE
    .dw _match_hint2
+   .db UITEXT_END
+
+;; Music (M) and push help (H) switches, under the P1 and P2 panels. The
+;; state entries are patched by _match_draw_toggles: ink at +3, string at +5.
+_mt_label_music: .asciz "M MUSIC"
+_mt_label_help:  .asciz "H HELP"
+_mt_on:          .asciz "ON "
+_mt_off:         .asciz "OFF"
+_mt_drawn_muted: .db 0                   ;; music state on screen
+_match_toggle_list:
+   .db 6, 147, UITEXT_SINGLE|UITEXT_SHIFT, PEN_PASTEL_CYAN, PEN_BLUE
+   .dw _mt_label_music
+_mt_music_entry:
+   .db 10, 154, UITEXT_SINGLE|UITEXT_SHIFT, PEN_WHITE, PEN_BLUE
+   .dw _mt_on
+   .db 62, 147, UITEXT_SINGLE|UITEXT_SHIFT, PEN_PASTEL_CYAN, PEN_BLUE
+   .dw _mt_label_help
+_mt_help_entry:
+   .db 65, 154, UITEXT_SINGLE|UITEXT_SHIFT, PEN_WHITE, PEN_BLUE
+   .dw _mt_on
    .db UITEXT_END
 
 _match_turn_msg:  .ascii "P"
 _match_turn_num:  .asciz "1 TURN"
+_match_round_text: .ascii "ROUND "
+_match_round_num:: .asciz "1"
+_match_moves_text: .ascii "MOVES "
+_match_move_digits:: .asciz "000"  ;; decimal count of valid placements, capped at 999
 _match_digit_str: .asciz "0"
 
 ;;
@@ -255,6 +290,48 @@ _board_sprite_ptrs:
    .dw _s_kitten_1    ;; P2 catty — patched at init by man_match_init
 
 ;; P2 sprite tables indexed by AI level (0-3 → sprites 1-4)
+_board_cells:
+   .dw _s_cell_blue,   _s_cell_teal      ;; patio (also quick matches)
+   .dw _s_cell_1a,     _s_cell_1b        ;; garden
+   .dw _s_cell_2a,     _s_cell_2b        ;; rooftops
+   .dw _s_cell_3a,     _s_cell_3b        ;; throne
+
+;; Name of the AI opponent, above its panel (one player and ascension)
+_match_rival_names:
+   .dw _rival_name_0, _rival_name_1, _rival_name_2, _rival_name_3
+_rival_name_0:
+   .db 62, 51, UITEXT_SINGLE|UITEXT_SHIFT, 12, PEN_BLUE
+   .dw _rival_str_0_0
+   .db 62, 58, UITEXT_SINGLE|UITEXT_SHIFT, 12, PEN_BLUE
+   .dw _rival_str_0_1
+   .db UITEXT_END
+_rival_str_0_0: .asciz "GATITO"
+_rival_str_0_1: .asciz "TIMIDO"
+_rival_name_1:
+   .db 64, 51, UITEXT_SINGLE|UITEXT_SHIFT, 9, PEN_BLUE
+   .dw _rival_str_1_0
+   .db 60, 58, UITEXT_SINGLE|UITEXT_SHIFT, 9, PEN_BLUE
+   .dw _rival_str_1_1
+   .db UITEXT_END
+_rival_str_1_0: .asciz "GATO"
+_rival_str_1_1: .asciz "JUGUETON"
+_rival_name_2:
+   .db 64, 51, UITEXT_SINGLE|UITEXT_SHIFT, 11, PEN_BLUE
+   .dw _rival_str_2_0
+   .db 62, 58, UITEXT_SINGLE|UITEXT_SHIFT, 11, PEN_BLUE
+   .dw _rival_str_2_1
+   .db UITEXT_END
+_rival_str_2_0: .asciz "GATA"
+_rival_str_2_1: .asciz "ASTUTA"
+_rival_name_3:
+   .db 61, 51, UITEXT_SINGLE|UITEXT_SHIFT, 8, PEN_BLUE
+   .dw _rival_str_3_0
+   .db 62, 58, UITEXT_SINGLE|UITEXT_SHIFT, 8, PEN_BLUE
+   .dw _rival_str_3_1
+   .db UITEXT_END
+_rival_str_3_0: .asciz "MAESTRO"
+_rival_str_3_1: .asciz "FELINO"
+
 _p2_cat_sprites:
    .dw _s_cat_1
    .dw _s_cat_2
@@ -383,10 +460,27 @@ _match_init_player:
 ;;  board frame, panels with their icons and key hints.
 ;;  Modified: AF, BC, DE, HL
 ;;
+;; Modified: AF, BC, DE, HL
+_match_draw_rival_name:
+   ld a, (man_match_num_players)
+   cp #1
+   ret nz                            ;; two players: no AI to name
+   ld a, (man_ai_level)
+   add a, a
+   ld e, a
+   ld d, #0
+   ld hl, #_match_rival_names
+   add hl, de
+   ld a, (hl)
+   inc hl
+   ld h, (hl)
+   ld l, a
+   jp sys_uitext_draw_list
+
 _match_draw_screen:
    ld a, #PATTERN_BLUE
    call sys_render_fill_screen
-   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 28, 14
+   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 28, 6
    ld hl, #_s_logo_small
    ld c, #S_LOGO_SMALL_W
    ld b, #S_LOGO_SMALL_H
@@ -420,6 +514,10 @@ _mds_boxes_done:
 
    ld hl, #_match_texts
    call sys_uitext_draw_list
+   call _match_draw_counter
+   call _match_draw_round
+   call _match_draw_rival_name
+   call _match_draw_toggles
 
    xor a                             ;; P1 icons
    ld c, #HUD_P1_ICON_X
@@ -486,6 +584,71 @@ _match_draw_digit:
    ld hl, #_match_digit_str
    jp sys_uitext_draw
 
+;; Count each accepted placement, including the AI and the winning move.
+;; The display is also the counter state: three decimal digits, capped at 999.
+_match_increment_moves:
+   ld hl, #_match_move_digits
+   ld a, (hl)
+   cp #'9'
+   jr nz, _mim_inc
+   inc hl
+   ld a, (hl)
+   cp #'9'
+   jr nz, _mim_inc
+   inc hl
+   ld a, (hl)
+   cp #'9'
+   ret z
+_mim_inc:
+   ld hl, #(_match_move_digits + 2)
+   inc (hl)
+   ld a, (hl)
+   cp #('9' + 1)
+   jr nz, _mim_draw
+   ld (hl), #'0'
+   dec hl
+   inc (hl)
+   ld a, (hl)
+   cp #('9' + 1)
+   jr nz, _mim_draw
+   ld (hl), #'0'
+   dec hl
+   inc (hl)
+_mim_draw:
+   jp _match_draw_counter
+
+;; Counter sits beside the logo in Ascension, beside the turn bar otherwise.
+_match_draw_counter:
+   ld l, #PEN_WHITE
+   ld h, #PEN_BLUE
+   call sys_uitext_set_colors
+   ld a, (_campaign_active)
+   or a
+   jr z, _mdco_quick
+   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 60, 13
+   jr _mdco_text
+_mdco_quick:
+   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 2, 32
+_mdco_text:
+   ld hl, #_match_moves_text
+   ld a, #UITEXT_DOUBLE
+   jp sys_uitext_draw
+
+_match_draw_round:
+   ld a, (_campaign_active)
+   or a
+   ret z
+   ld a, (_campaign_stage)
+   add a, #'1'
+   ld (_match_round_num), a
+   ld l, #PEN_WHITE
+   ld h, #PEN_BLUE
+   call sys_uitext_set_colors
+   cpctm_screenPtr_asm DE, CPCT_VMEM_START_ASM, 5, 13
+   ld hl, #_match_round_text
+   ld a, #UITEXT_DOUBLE
+   jp sys_uitext_draw
+
 ;;-----------------------------------------------------------------
 ;;
 ;; man_match_draw_hud
@@ -507,7 +670,7 @@ man_match_draw_hud::
    ld c, #HUD_P2_DIGIT_X
    ld b, #(HUD_KITTENS_Y - 1)
    ld e, #UITEXT_DOUBLE
-   jr _match_draw_digit
+   jp _match_draw_digit
 
 ;; Input: A = 1 (P1) or 2 (P2). Modified: AF, BC, DE, HL
 _match_draw_cats_digit:
@@ -517,12 +680,12 @@ _match_draw_cats_digit:
    ld a, (man_match_player1 + Player_cats)
    ld c, #HUD_P1_DIGIT_X
    ld e, #(UITEXT_DOUBLE|UITEXT_SHIFT)
-   jr _match_draw_digit
+   jp _match_draw_digit
 _mdcd_p2:
    ld a, (man_match_player2 + Player_cats)
    ld c, #HUD_P2_DIGIT_X
    ld e, #UITEXT_DOUBLE
-   jr _match_draw_digit
+   jp _match_draw_digit
 
 ;;-----------------------------------------------------------------
 ;;
@@ -720,6 +883,59 @@ _mbf_side:
    ld (hl), a
    ret
 
+;; Push previews use 2-pixel dashes on the horizontal edges and alternating
+;; 2-row side segments. The solid cursor, last-move and win frames keep using
+;; _match_draw_cell_frame.
+_match_draw_preview_frame:
+   push hl
+   push bc
+   ld (_lmm_color), a
+   call _match_col_row_to_screen_addr
+   ex de, hl
+   ld b, #GRID_FRAME_H
+_mdpf_row:
+   push hl
+   ld a, b
+   cp #16
+   jr nc, _mdpf_horizontal
+   cp #3
+   jr c, _mdpf_horizontal
+   and #3
+   cp #2
+   jr nc, _mdpf_advance
+   call _mbf_side
+   ld de, #4
+   add hl, de
+   call _mbf_side
+   jr _mdpf_advance
+_mdpf_horizontal:
+   ld a, (_lmm_color)
+   ld (hl), a
+   inc hl
+   inc hl
+   ld (hl), a
+   inc hl
+   inc hl
+   call _mbf_side
+_mdpf_advance:
+   pop hl
+   ld a, h
+   add a, #0x08
+   ld h, a
+   and #0x38
+   jr nz, _mdpf_next
+   ld a, l
+   add a, #0x50
+   ld l, a
+   ld a, h
+   adc a, #0xC0
+   ld h, a
+_mdpf_next:
+   djnz _mdpf_row
+   pop bc
+   pop hl
+   ret
+
 ;;-----------------------------------------------------------------
 ;;
 ;; _match_maybe_draw_last_move_marker
@@ -769,15 +985,55 @@ _mdg_col:
 
 ;; Input: B = row, C = col. Modified: AF, BC, DE, HL
 _match_draw_empty_cell:
+   ld a, (_campaign_active)
+   or a
+   jr z, _mdec_checker
+   ld a, (_campaign_stage)
+   cp #2
+   jr z, _mdec_columns
+   cp #3
+   jr z, _mdec_rows
+   cp #1
+   jr nz, _mdec_checker
    ld a, b
    add a, c
-   rrca                              ;; carry = (row + col) odd
+   xor #1                           ;; garden: inverted checkerboard
+   jr _mdec_pattern
+_mdec_columns:
+   ld a, c                           ;; rooftops: vertical bands
+   jr _mdec_pattern
+_mdec_rows:
+   ld a, b                           ;; throne: horizontal bands
+   jr _mdec_pattern
+_mdec_checker:
+   ld a, b
+   add a, c
+_mdec_pattern:
+   rrca                              ;; carry = chosen board pattern's odd cell
    push af
    call _match_col_row_to_screen_addr
    pop af
-   ld hl, #_s_cell_blue
-   jr c, _mdec_draw
-   ld hl, #_s_cell_teal
+   ld hl, #_board_cells              ;; 2 sprites per board
+   jr c, _mdec_board
+   inc hl
+   inc hl
+_mdec_board:
+   ld a, (_campaign_active)
+   or a
+   jr z, _mdec_lookup
+   ld a, (_campaign_stage)
+   add a, a
+   add a, a
+   add a, l
+   ld l, a
+   adc a, h
+   sub l
+   ld h, a
+_mdec_lookup:
+   ld a, (hl)
+   inc hl
+   ld h, (hl)
+   ld l, a
 _mdec_draw:
    ld c, #S_CELL_W
    ld b, #S_CELL_H
@@ -849,10 +1105,11 @@ _mdb_next_col:
 ;;
 ;; _match_draw_cursor
 ;;
-;;  Yellow frame on a blue cell, with the selected piece on top.
-;;  Modified: AF, BC, DE, HL
+;;  Yellow frame and selected piece; cyan/orange frames show boop outcomes.
+;;  Modified: AF, BC, DE, HL, IX, IY
 ;;
 _match_draw_cursor::
+   call _match_clear_preview
    call _match_cursor_rowcol
    call _match_col_row_to_screen_addr
    push de
@@ -876,7 +1133,196 @@ _match_draw_cursor::
    ld hl, #_cursor_piece
    add a, (hl)
    inc a                             ;; board value of the selected piece
-   jr _match_draw_cell_sprite
+   call _match_draw_cell_sprite
+   jp _match_draw_preview
+
+;; Remove the previous preview before a cursor move or piece-type toggle.
+_match_clear_preview:
+   xor a
+   ld (_preview_draw_index), a
+_mcp_loop:
+   ld a, (_preview_draw_index)
+   ld hl, #_preview_count
+   cp (hl)
+   jr nc, _mcp_done
+   ld e, a
+   ld d, #0
+   ld hl, #_preview_offsets
+   add hl, de
+   ld a, (hl)
+   call _match_offset_to_rowcol
+   call _match_restore_cell
+   ld hl, #_preview_draw_index
+   inc (hl)
+   jr _mcp_loop
+_mcp_done:
+   xor a
+   ld (_preview_count), a
+   ret
+
+;; Simulate the actual boop on a temporary board, then outline every changed
+;; source/destination cell. The live board and both reserves are restored
+;; before anything is drawn. AI turns do not show a preview.
+_match_draw_preview:
+   ld a, (_push_help_enabled)
+   or a
+   ret z
+   ld a, (_match_simulation_mode)
+   or a
+   ret nz
+   ld a, (man_match_num_players)
+   cp #1
+   jr nz, _mdp_human
+   ld a, (_match_state)
+   cp #MATCH_STATE_P2
+   ret z
+_mdp_human:
+   ld hl, #_match_board
+   ld de, #_preview_board_backup
+   ld bc, #36
+   ldir
+   ld a, (man_match_player1 + Player_cats)
+   ld (_preview_reserves), a
+   ld a, (man_match_player1 + Player_kittens)
+   ld (_preview_reserves + 1), a
+   ld a, (man_match_player2 + Player_cats)
+   ld (_preview_reserves + 2), a
+   ld a, (man_match_player2 + Player_kittens)
+   ld (_preview_reserves + 3), a
+   ld a, (_match_simulation_mode)
+   ld (_preview_sim_mode), a
+   ld a, #1
+   ld (_match_simulation_mode), a
+   ld a, (_cursor_piece)
+   or a
+   jr z, _mdp_cat
+   call _match_boop
+   jr _mdp_compare
+_mdp_cat:
+   call _match_boop_cat
+
+_mdp_compare:
+   xor a
+   ld (_preview_scan_offset), a
+_mdp_scan:
+   ld a, (_preview_scan_offset)
+   ld e, a
+   ld d, #0
+   ld hl, #_match_board
+   add hl, de
+   ld b, (hl)                        ;; simulated value
+   ld hl, #_preview_board_backup
+   add hl, de
+   ld a, (hl)                        ;; original value
+   cp b
+   jr z, _mdp_next
+   or a
+   jr z, _mdp_push                   ;; destination was empty
+   ld a, (_preview_scan_offset)
+   call _match_preview_source_color  ;; source: ejection or ordinary push
+   jr _mdp_record
+_mdp_push:
+   ld a, #PREVIEW_PUSH_COLOR
+_mdp_record:
+   ld (_preview_color), a
+   ld a, (_preview_count)
+   cp #16
+   jr nc, _mdp_next                  ;; defensive bound
+   ld e, a
+   ld d, #0
+   ld hl, #_preview_offsets
+   add hl, de
+   ld a, (_preview_scan_offset)
+   ld (hl), a
+   ld hl, #_preview_colors
+   add hl, de
+   ld a, (_preview_color)
+   ld (hl), a
+   ld hl, #_preview_count
+   inc (hl)
+_mdp_next:
+   ld hl, #_preview_scan_offset
+   inc (hl)
+   ld a, (hl)
+   cp #36
+   jr c, _mdp_scan
+
+   ld hl, #_preview_board_backup
+   ld de, #_match_board
+   ld bc, #36
+   ldir
+   ld a, (_preview_reserves)
+   ld (man_match_player1 + Player_cats), a
+   ld a, (_preview_reserves + 1)
+   ld (man_match_player1 + Player_kittens), a
+   ld a, (_preview_reserves + 2)
+   ld (man_match_player2 + Player_cats), a
+   ld a, (_preview_reserves + 3)
+   ld (man_match_player2 + Player_kittens), a
+   ld a, (_preview_sim_mode)
+   ld (_match_simulation_mode), a
+
+   xor a
+   ld (_preview_draw_index), a
+_mdp_draw:
+   ld a, (_preview_draw_index)
+   ld hl, #_preview_count
+   cp (hl)
+   ret nc
+   ld e, a
+   ld d, #0
+   ld hl, #_preview_offsets
+   add hl, de
+   ld a, (hl)
+   call _match_offset_to_rowcol
+   ld a, (_preview_draw_index)
+   ld e, a
+   ld d, #0
+   ld hl, #_preview_colors
+   add hl, de
+   ld a, (hl)
+   call _match_draw_preview_frame
+   ld hl, #_preview_draw_index
+   inc (hl)
+   jr _mdp_draw
+
+;; A = source offset. A piece at the outer edge is ejected when the push
+;; direction points outward; all other changed sources move on the board.
+_match_preview_source_color:
+   call _match_offset_to_rowcol
+   ld a, b
+   or a
+   jr nz, _mpsc_bottom
+   ld a, (_cursor_row)
+   cp #1
+   jr z, _mpsc_eject
+_mpsc_bottom:
+   ld a, b
+   cp #(GRID_ROWS - 1)
+   jr nz, _mpsc_left
+   ld a, (_cursor_row)
+   cp #(GRID_ROWS - 2)
+   jr z, _mpsc_eject
+_mpsc_left:
+   ld a, c
+   or a
+   jr nz, _mpsc_right
+   ld a, (_cursor_col)
+   cp #1
+   jr z, _mpsc_eject
+_mpsc_right:
+   ld a, c
+   cp #(GRID_COLS - 1)
+   jr nz, _mpsc_move
+   ld a, (_cursor_col)
+   cp #(GRID_COLS - 2)
+   jr z, _mpsc_eject
+_mpsc_move:
+   ld a, #PREVIEW_PUSH_COLOR
+   ret
+_mpsc_eject:
+   ld a, #PREVIEW_EJECT_COLOR
+   ret
 
 ;; Output: B = row, C = col. Modified: AF
 _match_cursor_rowcol:
@@ -988,6 +1434,7 @@ _mpp_do_place:
    add a, b                          ;; A = state*2 + piece
    inc a                             ;; A = state*2 + piece + 1
    ld (hl), a                        ;; write to board
+   call _match_increment_moves       ;; only a legal, real placement reaches here
 
    ;; Remember this cell for the last-move marker (see _match_maybe_draw_last_move_marker)
    ld a, (_cursor_row)
@@ -1000,6 +1447,12 @@ _mpp_do_place:
    ;; Show the boop destinations before any trio flash or choice UI.
    call _match_draw_grid
    call _match_draw_board
+   ;; A line of three adult cats wins immediately. A mixed trio may overlap
+   ;; it, so resolving a conversion first would erase the winning line.
+   call _match_check_cat_lines
+   ld a, (_match_cancelled)
+   or a
+   ret nz
    xor a
    ld (_snd_lines_found), a
    call _match_check_lines           ;; check for 3 same-color pieces in a row
@@ -1038,15 +1491,6 @@ _mpp_no_blink_p1:
    ld a, #2
    call _match_blink_cats_hud
 _mpp_no_blink_p2:
-
-   ;; Check for a 3-cats win BEFORE the "no pieces left" elimination check
-   ;; below: a move that completes a winning line and also happens to
-   ;; empty the mover's reserve must count as a win for the mover, not an
-   ;; elimination loss for them.
-   call _match_check_cat_lines       ;; check 3 cats in a row → winner
-   ld a, (_match_cancelled)
-   or a
-   ret nz                            ;; winner declared, done
 
    ;; After boop + line resolution: check if placing player has no pieces left
    ;; in reserve (boop may have ejected their own pieces back; lines may
@@ -1143,11 +1587,13 @@ _match_graduate_or_win::  ;; exported for tests/run_rules.c
    cp #2
    jr c, _mgow_direct                 ;; exactly 1: direct resolve
 
-   ;; 2+ candidates: the AI resolves automatically (first found, scan
-   ;; order); a human player is asked to choose.
+   ;; 2+ candidates: the AI scores the resulting boards; a human chooses.
    call _match_is_ai_turn
    or a
    jr z, _mgow_choice_flow            ;; not the AI's turn: ask the player
+   call _ai_choose_graduate
+   ld (_match_graduate_chosen_offset), a
+   jp _mgow_do_graduate
 
 _mgow_direct:
    ld a, (_match_graduate_candidates)
@@ -1211,7 +1657,7 @@ _mgow_grad_inc:
 ;;  Output: _match_graduate_candidate_count / _match_graduate_candidates
 ;;  Modified: AF, BC, DE, HL
 ;;
-_match_collect_graduate_candidates:
+_match_collect_graduate_candidates::
    xor a
    ld (_match_graduate_candidate_count), a
    ld hl, #_match_board
@@ -1466,6 +1912,51 @@ _match_input_enter::
 _match_input_esc::
    jp _match_confirm_cancel          ;; tail call
 
+_match_input_help_toggle::
+   ld a, (_push_help_enabled)
+   xor #1
+   ld (_push_help_enabled), a
+   call _match_draw_toggles
+   call _match_redraw_all
+   jp man_match_draw_hud
+
+;;-----------------------------------------------------------------
+;; _match_draw_toggles
+;;  Draws the M MUSIC and H HELP switches with their current state.
+;;  Modified: AF, BC, DE, HL
+;;
+_match_draw_toggles:
+   ld a, (_snd_music_muted)
+   ld (_mt_drawn_muted), a
+   xor #1                            ;; 1 = music on
+   ld hl, #_mt_music_entry
+   call _mt_set_state
+   ld a, (_push_help_enabled)
+   ld hl, #_mt_help_entry
+   call _mt_set_state
+   ld hl, #_match_toggle_list
+   jp sys_uitext_draw_list
+
+;; A = 1 on / 0 off, HL = state entry. Modified: AF, BC, DE, HL
+_mt_set_state:
+   ld de, #_mt_off
+   ld b, #1                          ;; pen 1: grey
+   or a
+   jr z, _mtss_patch
+   ld de, #_mt_on
+   ld b, #PEN_WHITE
+_mtss_patch:
+   inc hl
+   inc hl
+   inc hl
+   ld (hl), b
+   inc hl
+   inc hl
+   ld (hl), e
+   inc hl
+   ld (hl), d
+   ret
+
 ;;-----------------------------------------------------------------
 ;;
 ;; _match_confirm_cancel
@@ -1479,7 +1970,7 @@ _match_input_esc::
 ;;
 _match_confirm_cancel:
    ;; Show dialog window (wait_for_key=0: no auto-wait; background saved in message_buffer)
-   m_msg_w_background 14            ;; red interior for the dialog box
+   m_msg_w_background PEN_RED        ;; abandoning is a negative action
    ld e, #6
    ld d, #78                         ;; y position
    ld b, #35                        ;; height
@@ -2026,11 +2517,13 @@ _match_check_lines::
    cp #2
    jr c, _mcl_direct                  ;; exactly 1 candidate: direct resolve
 
-   ;; 2+ candidates: the AI resolves automatically (first found, scan
-   ;; order); a human player is asked to choose.
+   ;; 2+ candidates: the AI scores the resulting boards; a human chooses.
    call _match_is_ai_turn
    or a
    jr z, _mcl_choice_flow             ;; not the AI's turn: ask the player
+   call _ai_choose_trio
+   ld (_match_chosen_window), a
+   jp _match_resolve_window
 
 _mcl_direct:
    ld a, (_match_candidate_list)
@@ -2730,6 +3223,7 @@ _mgcu_key_esc:
 ;;  Modified: AF, BC, DE, HL
 ;;
 _match_declare_winner::
+   ld (_match_winner), a
    push af                           ;; save winner number for after fanfare call
    cp #2
    jr nz, _mdw_win_music             ;; P1 always gets the victory fanfare
@@ -2747,7 +3241,20 @@ _mdw_music_ready:
    call sys_sound_stop
    pop af
    push af                           ;; save winner number (macro clobbers AF)
-   m_msg_w_background 3
+   ;; P2 is a defeat only in one-player mode; in a local match either
+   ;; player's victory is positive.
+   ld a, (man_match_num_players)
+   cp #1
+   jr nz, _mdw_green
+   ld a, (_match_winner)
+   cp #2
+   jr z, _mdw_red
+_mdw_green:
+   m_msg_w_background PEN_GREEN
+   jr _mdw_color_ready
+_mdw_red:
+   m_msg_w_background PEN_RED
+_mdw_color_ready:
    ;; sys_messages_show centres the window and sizes it to the text: x and
    ;; width below are recomputed there.
    ld e, #23
@@ -3493,7 +4000,12 @@ _match_debug_fill_board_graduate:
 ;;
 man_match_init::
    ;; store number of players from menu selection
+   ld a, (_campaign_active)
+   or a
+   ld a, #1
+   jr nz, _mmi_players_ready
    ld a, (man_menu_confirmed)        ;; 1 = ONE PLAYER, 2 = TWO PLAYERS
+_mmi_players_ready:
    ld (man_match_num_players), a
 
    ;; init player 1
@@ -3510,6 +4022,9 @@ man_match_init::
    ld bc, #35
    ld (hl), #BOARD_EMPTY
    ldir
+   ld a, (_campaign_active)
+   or a
+   call nz, _match_campaign_opening
 
 .if BOOP_DEBUG_BUILD
    xor a
@@ -3520,6 +4035,7 @@ man_match_init::
    ;; initialise cursor, turn state and cancel flag
    xor a
    ld (_match_cancelled), a
+   ld (_match_winner), a
    ld (_match_state), a
    ld (_cursor_col), a
    ld (_cursor_row), a
@@ -3532,6 +4048,13 @@ man_match_init::
    ld (_cats_blink_p1), a            ;; no pending cats-increased blink either
    ld (_cats_blink_p2), a
    ld (_match_simulation_mode), a
+   ld (_preview_count), a
+   ld hl, #_match_move_digits
+   ld (hl), #'0'
+   inc hl
+   ld (hl), #'0'
+   inc hl
+   ld (hl), #'0'
    ;; Set P2 sprite pointers: AI level for 1-player, default (level 0) for 2-player
    ld a, (man_match_num_players)
    cp #1
@@ -3572,6 +4095,47 @@ _mmi_p2_set:
 _mmi_skip_ai:
    ret
 
+;; Equal reserves and symmetric openings for each campaign board. Stage 0
+;; uses the classic empty board; the later layouts vary the first tactical
+;; situation without changing the board geometry or legal moves.
+_match_campaign_opening:
+   ld a, (_campaign_stage)
+   or a
+   ret z
+   cp #1
+   jr nz, _mco_stage2
+   ld a, #4
+   ld (_match_board + 2), a
+   ld a, #2
+   ld (_match_board + 33), a
+   ld a, #7
+   jr _mco_reserves
+_mco_stage2:
+   cp #2
+   jr nz, _mco_stage3
+   ld a, #4
+   ld (_match_board + 1), a
+   ld (_match_board + 10), a
+   ld a, #2
+   ld (_match_board + 25), a
+   ld (_match_board + 34), a
+   ld a, #6
+   jr _mco_reserves
+_mco_stage3:
+   ld a, #3
+   ld (_match_board + 2), a
+   ld a, #1
+   ld (_match_board + 33), a
+   ld a, #4
+   ld (_match_board + 10), a
+   ld a, #2
+   ld (_match_board + 25), a
+   ld a, #7
+_mco_reserves:
+   ld (man_match_player1 + Player_kittens), a
+   ld (man_match_player2 + Player_kittens), a
+   ret
+
 ;;-----------------------------------------------------------------
 ;;
 ;; man_match_update
@@ -3582,6 +4146,10 @@ _mmi_skip_ai:
 ;;  Modified: AF, BC, DE, HL
 ;;
 man_match_update::
+   ld a, (_snd_music_muted)          ;; M is polled in the interrupt
+   ld hl, #_mt_drawn_muted
+   cp (hl)
+   call nz, _match_draw_toggles
 .if BOOP_DEBUG_BUILD
    ;; Debug-only: press D at any point during a match to force-load the
    ;; test board (_match_debug_fill_board). Simple press-once debounce so

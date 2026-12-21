@@ -19,3 +19,6 @@
 ;;------------------------------------------------------------------------------
 .globl sys_game_init
 .globl sys_game_update
+.globl _campaign_active
+.globl _campaign_stage
+.globl _push_help_enabled

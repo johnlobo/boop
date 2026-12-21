@@ -22,6 +22,13 @@ ROOT = HERE.parents[1]
 MOCK = HERE / "mockups"
 MASKED_OUT = ROOT / "src" / "assets" / "ui" / "ai_icons.s"
 PIECES_OUT = ROOT / "src" / "assets" / "ui" / "pieces.s"
+BOARDS_OUT = ROOT / "src" / "assets" / "ui" / "boards.s"
+# Casillas de las rondas 2..4 de la ascension: las de la ronda 1 (cell_blue)
+# con otros colores firmware (relleno a, relleno b, brillo). Eligen contraste
+# con las piezas naranjas de P1 y con el color del rival de cada ronda.
+BOARDS = {1: (10, 13, 23),      # jardin
+          2: (13, 1, 14),       # tejados
+          3: (3, 0, 24)}        # trono
 MASKED = ["ai_icon_1", "ai_icon_2", "ai_icon_3", "ai_icon_4"]
 
 FW = {
@@ -46,14 +53,14 @@ YELLOW = (255, 255, 0)    # firmware 24
 # x0 siempre par y ancho par: 2 pixels Mode 0 por byte.
 CROPS = {
     "logo_big":    ("title.png", 34, 20, 123, 55, "opaque"),
-    "logo_small":  ("match.png", 56, 14, 103, 33, "opaque"),
+    "logo_small":  ("match.png", 56, 6, 103, 25, "opaque"),
     "title_cats":  ("title.png", 44, 69, 115, 99, "opaque"),
-    "menu_button": ("title.png", 36, 109, 123, 129, "button"),
-    "cell_blue":   ("match.png", 50, 74, 59, 92, "opaque"),
-    "cell_teal":   ("match.png", 60, 74, 69, 92, "opaque"),
-    "cursor":      ("match.png", 50, 55, 59, 73, "only_yellow"),
-    "panel_p1":    ("match.png", 8, 71, 41, 145, "opaque"),
-    "panel_p2":    ("match.png", 118, 71, 151, 145, "opaque"),
+    "menu_button": ("quick_menu.png", 36, 109, 123, 129, "button"),
+    "cell_blue":   ("match.png", 50, 69, 59, 87, "opaque"),
+    "cell_teal":   ("match.png", 60, 69, 69, 87, "opaque"),
+    "cursor":      ("match.png", 50, 50, 59, 68, "only_yellow"),
+    "panel_p1":    ("match.png", 8, 66, 41, 140, "opaque"),
+    "panel_p2":    ("match.png", 118, 66, 151, 140, "opaque"),
     "ai_icon_1":   ("ai_select.png", 32, 62, 43, 74, "icon"),
     "ai_icon_2":   ("ai_select.png", 32, 87, 43, 99, "icon"),
     "ai_icon_3":   ("ai_select.png", 32, 112, 43, 124, "icon"),
@@ -115,7 +122,7 @@ def masked_source(images):
 
 # Gatos de la partida. La forma sale del panel P1 de match.png; el juego de
 # colores 0 es P1 y 1..4 son P2 segun el nivel de IA: (cuerpo, sombra) firmware.
-PIECE_SRC = {"cat": (14, 96), "kitten": (14, 122)}      # 12x12
+PIECE_SRC = {"cat": (14, 91), "kitten": (14, 117)}      # 12x12
 PIECE_W, PIECE_H, PIECE_BOARD_W = 12, 12, 10
 PIECE_COLORS = [(15, 25), (11, 23), (22, 25), (14, 25), (16, 25)]
 
@@ -133,6 +140,27 @@ def piece(kind, color, x0=0, width=PIECE_W):
             if c != BG and x + x0 < width:
                 out.putpixel((x + x0, y), swap.get(c, c) + (255,))
     return out
+
+
+def board_source():
+    """Sprites opacos de 10x19 para cpct_drawSprite_asm."""
+    pen = {fw: i for i, fw in enumerate(palette())}
+    cell = crop("cell_blue", CROPS["cell_blue"])
+    out = [";; GENERADO por assets/ui/extract_ui_assets.py. No editar a mano.",
+           ";; Casillas de los tableros de la ascension.",
+           ".area _CODE"]
+    for n, (fill_a, fill_b, shine) in BOARDS.items():
+        for suffix, fill in (("a", fill_a), ("b", fill_b)):
+            swap = {2: fill, 11: shine}
+            out.append(f"_s_cell_{n}{suffix}::")
+            for y in range(cell.height):
+                pens = []
+                for x in range(cell.width):
+                    fw = FW[cell.getpixel((x, y))[:3]]
+                    pens.append(pen[swap.get(fw, fw)])
+                row = [mode0_byte(*pens[x:x + 2]) for x in range(0, cell.width, 2)]
+                out.append("    .db " + ", ".join(f"0x{v:02X}" for v in row))
+    return "\n".join(out) + "\n"
 
 
 def piece_images():
@@ -168,6 +196,12 @@ def main():
             stale.append(str(PIECES_OUT.relative_to(ROOT)))
     else:
         PIECES_OUT.write_text(src)
+    src = board_source()
+    if check:
+        if not BOARDS_OUT.exists() or BOARDS_OUT.read_text() != src:
+            stale.append(str(BOARDS_OUT.relative_to(ROOT)))
+    else:
+        BOARDS_OUT.write_text(src)
     if stale:
         sys.exit("desactualizados: " + ", ".join(stale))
 

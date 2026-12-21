@@ -44,6 +44,10 @@ struct Symbols {
     uint16_t check_cat_lines;
     uint16_t last_move_row;
     uint16_t declare_winner;
+    uint16_t ai_choose_trio;
+    uint16_t ai_choose_graduate;
+    uint16_t graduate_candidates;
+    uint16_t graduate_candidate_count;
 };
 
 struct Machine {
@@ -134,6 +138,10 @@ static uint16_t *symbol_slot(struct Symbols *symbols, const char *name) {
     if (!strcmp(name, "_match_check_cat_lines")) return &symbols->check_cat_lines;
     if (!strcmp(name, "_last_move_row")) return &symbols->last_move_row;
     if (!strcmp(name, "_match_declare_winner")) return &symbols->declare_winner;
+    if (!strcmp(name, "_ai_choose_trio")) return &symbols->ai_choose_trio;
+    if (!strcmp(name, "_ai_choose_graduate")) return &symbols->ai_choose_graduate;
+    if (!strcmp(name, "_match_graduate_candidates")) return &symbols->graduate_candidates;
+    if (!strcmp(name, "_match_graduate_candidate_count")) return &symbols->graduate_candidate_count;
     return NULL;
 }
 
@@ -161,7 +169,10 @@ static void load_symbols(struct Machine *machine, const char *path) {
         !machine->symbols.candidate_list || !machine->symbols.candidate_count ||
         !machine->symbols.graduate_or_win || !machine->symbols.wait_vsync_start ||
         !machine->symbols.check_cat_lines || !machine->symbols.last_move_row ||
-        !machine->symbols.declare_winner) {
+        !machine->symbols.declare_winner || !machine->symbols.ai_choose_trio ||
+        !machine->symbols.ai_choose_graduate ||
+        !machine->symbols.graduate_candidates ||
+        !machine->symbols.graduate_candidate_count) {
         die("one or more required symbols are missing from the .noi file", NULL);
     }
 
@@ -203,6 +214,9 @@ static void run_routine(struct Machine *machine, uint16_t address) {
     unsigned steps;
     uint16_t sp = STACK_ADDRESS - 2;
 
+    /* A previous isolated call ends at HALT; clear that CPU latch while
+     * retaining the board and candidate list for a follow-up call. */
+    z80ex_reset(machine->cpu);
     machine->memory[sp] = RETURN_ADDRESS & 0xff;
     machine->memory[sp + 1] = RETURN_ADDRESS >> 8;
     z80ex_set_reg(machine->cpu, regSP, sp);
@@ -461,6 +475,60 @@ static void test_trio_diagonal_candidate_detected(struct Machine *machine) {
            candidate_list_contains(machine, WINDOW_DIAG1_0_7_14));
 }
 
+static void test_ai_chooses_stronger_trio(struct Machine *machine) {
+    uint8_t before[BOARD_SIZE];
+    reset_fixture(machine);
+    place(machine, 0, 0, P2_KITTEN);
+    place(machine, 0, 1, P2_KITTEN);
+    place(machine, 0, 2, P2_KITTEN);
+    place(machine, 1, 1, P2_KITTEN); /* extra pair with the first trio */
+    place(machine, 2, 5, P2_KITTEN);
+    place(machine, 3, 5, P2_KITTEN);
+    place(machine, 4, 5, P2_KITTEN);
+    collect_trio_candidates(machine, 1);
+    memcpy(before, machine->memory + machine->symbols.board, BOARD_SIZE);
+    run_routine(machine, machine->symbols.ai_choose_trio);
+    report("AI chooses the later trio that preserves more pairs",
+           candidate_count(machine) == 2 &&
+           (z80ex_get_reg(machine->cpu, regAF) >> 8) == 46 &&
+           board_equals(machine, before));
+}
+
+static void test_ai_preserves_winning_cat_line(struct Machine *machine) {
+    reset_fixture(machine);
+    place(machine, 0, 0, P2_CAT);
+    place(machine, 0, 1, P2_CAT);
+    place(machine, 0, 2, P2_CAT);
+    place(machine, 1, 0, P2_KITTEN);
+    place(machine, 2, 0, P2_KITTEN);
+    place(machine, 2, 5, P2_KITTEN);
+    place(machine, 3, 5, P2_KITTEN);
+    place(machine, 4, 5, P2_KITTEN);
+    collect_trio_candidates(machine, 1);
+    run_routine(machine, machine->symbols.ai_choose_trio);
+    report("AI preserves an immediate cat-line win when choosing a trio",
+           candidate_count(machine) == 2 &&
+           (z80ex_get_reg(machine->cpu, regAF) >> 8) == 46 &&
+           *cell(machine, 0, 0) == P2_CAT);
+}
+
+static void test_ai_graduates_less_connected_kitten(struct Machine *machine) {
+    uint8_t before[BOARD_SIZE];
+    reset_fixture(machine);
+    place(machine, 1, 1, P2_KITTEN);
+    place(machine, 1, 2, P2_CAT);
+    place(machine, 2, 1, P2_CAT);
+    place(machine, 5, 5, P2_KITTEN);
+    machine->memory[machine->symbols.graduate_candidates] = 7;
+    machine->memory[machine->symbols.graduate_candidates + 1] = 35;
+    machine->memory[machine->symbols.graduate_candidate_count] = 2;
+    memcpy(before, machine->memory + machine->symbols.board, BOARD_SIZE);
+    run_routine(machine, machine->symbols.ai_choose_graduate);
+    report("AI graduates the later kitten and preserves connected pieces",
+           (z80ex_get_reg(machine->cpu, regAF) >> 8) == 35 &&
+           board_equals(machine, before));
+}
+
 static void test_graduate_single_kitten_auto_graduates(struct Machine *machine) {
     /* Reserve is already 0/0 after reset_fixture. Exactly 1 on-board
      * kitten must graduate directly, no choice UI (that path needs real
@@ -566,6 +634,9 @@ int main(int argc, char **argv) {
     test_trio_mixed_cat_kitten_is_valid_candidate(&machine);
     test_trio_inactive_player_pieces_ignored(&machine);
     test_trio_diagonal_candidate_detected(&machine);
+    test_ai_chooses_stronger_trio(&machine);
+    test_ai_preserves_winning_cat_line(&machine);
+    test_ai_graduates_less_connected_kitten(&machine);
     test_graduate_single_kitten_auto_graduates(&machine);
     test_cat_line_horizontal_win_detected(&machine);
     test_cat_line_vertical_win_detected(&machine);
