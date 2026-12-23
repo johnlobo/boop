@@ -182,7 +182,7 @@ EndStruct Foo            ; sizeof_Foo = 3
 
 `_match_cancelled` (byte, `match.h.s`) signals match → game loop:
 - Set to `1` by `_match_declare_winner` after win/loss window dismissed.
-- Polled each frame by `man_match_update`; when set, returns and `man_game_update` transitions to `GAME_STATE_MENU`.
+- Polled each frame by `man_match_update`; when set, returns and `sys_game_update` transitions to `GAME_STATE_MENU`.
 
 ### AI Module (`man/ai.s`)
 
